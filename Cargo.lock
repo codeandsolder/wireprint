@@ -187,6 +187,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "base64-simd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -252,7 +258,7 @@ dependencies = [
 [[package]]
 name = "btls"
 version = "0.5.6"
-source = "git+https://github.com/codeandsolder/btls-fast.git?rev=91fb0b88c9895f97c37f39a2db265742575a8096#91fb0b88c9895f97c37f39a2db265742575a8096"
+source = "git+https://github.com/codeandsolder/btls-fast.git?rev=5ec10be4668abd5751721a03219354d4d2243473#5ec10be4668abd5751721a03219354d4d2243473"
 dependencies = [
  "bitflags",
  "btls-sys",
@@ -264,12 +270,11 @@ dependencies = [
 [[package]]
 name = "btls-sys"
 version = "0.5.6"
-source = "git+https://github.com/codeandsolder/btls-fast.git?rev=91fb0b88c9895f97c37f39a2db265742575a8096#91fb0b88c9895f97c37f39a2db265742575a8096"
+source = "git+https://github.com/codeandsolder/btls-fast.git?rev=5ec10be4668abd5751721a03219354d4d2243473#5ec10be4668abd5751721a03219354d4d2243473"
 dependencies = [
  "bindgen",
  "cmake",
- "fs_extra",
- "fslock",
+ "serde_json",
 ]
 
 [[package]]
@@ -632,22 +637,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
-]
-
-[[package]]
-name = "fs_extra"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
-
-[[package]]
-name = "fslock"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04412b8935272e3a9bae6f48c7bfff74c2911f60525404edfdd28e49884c3bfb"
-dependencies = [
- "libc",
- "winapi",
 ]
 
 [[package]]
@@ -1343,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "octets"
 version = "0.3.7"
-source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=0a256fa72728fd7c44c15dbb2b4c81e5ac7dc4f2#0a256fa72728fd7c44c15dbb2b4c81e5ac7dc4f2"
+source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=ee6a951d2580d62047e3bf7bd0d05173e5a7ee81#ee6a951d2580d62047e3bf7bd0d05173e5a7ee81"
 
 [[package]]
 name = "once_cell"
@@ -1475,7 +1464,7 @@ dependencies = [
 [[package]]
 name = "quiche"
 version = "0.30.0"
-source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=0a256fa72728fd7c44c15dbb2b4c81e5ac7dc4f2#0a256fa72728fd7c44c15dbb2b4c81e5ac7dc4f2"
+source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=ee6a951d2580d62047e3bf7bd0d05173e5a7ee81#ee6a951d2580d62047e3bf7bd0d05173e5a7ee81"
 dependencies = [
  "bytes",
  "either",
@@ -1940,7 +1929,7 @@ dependencies = [
 [[package]]
 name = "tokio-btls"
 version = "0.5.6"
-source = "git+https://github.com/codeandsolder/btls-fast.git?rev=91fb0b88c9895f97c37f39a2db265742575a8096#91fb0b88c9895f97c37f39a2db265742575a8096"
+source = "git+https://github.com/codeandsolder/btls-fast.git?rev=5ec10be4668abd5751721a03219354d4d2243473#5ec10be4668abd5751721a03219354d4d2243473"
 dependencies = [
  "btls",
  "btls-sys",
@@ -2249,22 +2238,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
-name = "winapi"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
-dependencies = [
- "winapi-i686-pc-windows-gnu",
- "winapi-x86_64-pc-windows-gnu",
-]
-
-[[package]]
-name = "winapi-i686-pc-windows-gnu"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
-
-[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2272,12 +2245,6 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "winapi-x86_64-pc-windows-gnu"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows-link"
@@ -2447,8 +2414,9 @@ dependencies = [
 [[package]]
 name = "wreq"
 version = "0.16.1"
-source = "git+https://github.com/codeandsolder/wreq-exp.git?rev=aad8f97d78e40c4c9fc0ddbb0cf88af870f848ac#aad8f97d78e40c4c9fc0ddbb0cf88af870f848ac"
+source = "git+https://github.com/codeandsolder/wreq-exp.git?rev=581a99d7097b5c8483e3a67dc511b12ca8fed351#581a99d7097b5c8483e3a67dc511b12ca8fed351"
 dependencies = [
+ "base64",
  "btls",
  "btls-sys",
  "bytes",
@@ -2478,7 +2446,7 @@ dependencies = [
 [[package]]
 name = "wreq-util"
 version = "0.2.0"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?tag=wreq-util-v0.0.2#62f8fa806f0f2e4c9e4b093ff6cadcb10dbd2170"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?tag=wreq-util-v0.0.4#e9bc2ad6ecb29abe63edb97e73ff7afe7f700683"
 dependencies = [
  "brotli",
  "flate2",
