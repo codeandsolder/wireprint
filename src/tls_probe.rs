@@ -169,7 +169,7 @@ fn observe_tls(config: BlockingTlsConfig) -> Result<BlockingTlsResult> {
     connector.set_alpn_protos(b"\x02h2")?;
     let connector = connector.build();
     let mut ssl = connector.configure()?.into_ssl(&config.host)?;
-    ssl.set_permute_extensions(false);
+    ssl.set_permute_extensions(false)?;
     if let Some(groups) = &config.groups {
         ssl.set_curves_list(groups)
             .with_context(|| format!("configure TLS groups {groups}"))?;
