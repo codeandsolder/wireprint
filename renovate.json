@@ -7,7 +7,7 @@
   ],
   "packageRules": [
     {
-      "description": "Wreq and btls share one native BoringSSL provider. Upgrades require one validated Wreq SHA plus matching direct TLS dependencies; independent digest PRs cannot resolve Cargo native links.",
+      "description": "Wreq, BTLS and raw Quiche FFI share one native provider. Upgrades require matching native ABI and package identities; coordinate their revisions and the generated Wreq utility family.",
       "matchManagers": [
         "cargo"
       ],
@@ -15,7 +15,8 @@
         "btls",
         "btls-sys",
         "wreq",
-        "wreq-util"
+        "wreq-util",
+        "quiche"
       ],
       "enabled": false
     }
