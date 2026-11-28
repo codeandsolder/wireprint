@@ -33,12 +33,17 @@ jobs:
         [{"name":"all-features","cargo":["--locked","--workspace","--all-targets","--all-features"],"allow-test-panics":true}]
       command: |
         # Require the wrapper family to resolve to one immutable fork source.
+        # Check the optional Quiche provider declaration even when the bundled
+        # native feature is disabled: its raw FFI must match ours.
         cargo metadata --locked --format-version 1 | jq -e '
           [.packages[] | select(.name == "btls" or .name == "btls-sys" or .name == "tokio-btls")] as $tls
           | ($tls | length == 3)
             and ($tls | map(.name) | unique | length == 3)
             and ($tls | map(.source) | unique | length == 1)
             and all($tls[]; .source | startswith("git+https://github.com/codeandsolder/btls-fast.git?rev="))
+            and ([.packages[] | select(.name == "quiche") | .dependencies[]
+                  | select(.name == "btls" and .kind == null) | .source] ==
+                 [$tls[0].source | split("#")[0]])
             and ([.packages[] | select(.name == "boring-sys")] | length == 0)
             and (.packages as $packages | all(["wreq", "wreq-util", "http2", "netty"][]; . as $name | ([$packages[] | select(.name == $name)] | length == 1)))
             and ([.packages[] | select(.name == "http2" or .name == "netty") | .source] | unique | length == 1)
