@@ -35,7 +35,7 @@ btls-sys = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "91fb
 foreign-types = "0.5"
 # Use quiche's native TLS FFI, backed by the same unprefixed BoringSSL as Wreq.
 # The raw wire API avoids an observer-specific SSL callback.
-quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", rev = "0a256fa72728fd7c44c15dbb2b4c81e5ac7dc4f2", default-features = false, optional = true }
+quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", rev = "05baeb1909618eb4a38185e246f93b7463bf4426", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive"] }
 futures-util = { version = "0.3", optional = true }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"], optional = true }
