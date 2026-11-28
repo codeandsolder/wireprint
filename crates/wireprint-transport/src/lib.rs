@@ -396,7 +396,6 @@ impl WreqMeasuredProfileKind {
                     .enable_ocsp_stapling(false)
                     .enable_signed_cert_timestamps(false)
                     .ech_grease(None)
-                    .renegotiation(true)
                     .session_ticket(true)
                     .extension_permutation(&[
                         ExtensionType::SERVER_NAME,
@@ -495,7 +494,6 @@ fn low_fidelity_tls_options() -> TlsOptions {
         .grease_enabled(false)
         .grease_sigalgs_enabled(false)
         .curves_list("P-256")
-        .renegotiation(false)
         .build()
 }
 
