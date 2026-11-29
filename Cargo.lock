@@ -258,7 +258,7 @@ dependencies = [
 [[package]]
 name = "btls"
 version = "0.5.6"
-source = "git+https://github.com/codeandsolder/btls-fast.git?rev=5ec10be4668abd5751721a03219354d4d2243473#5ec10be4668abd5751721a03219354d4d2243473"
+source = "git+https://github.com/codeandsolder/btls-fast.git?rev=b3fff76884844d084ecd9e606abb9eb433234416#b3fff76884844d084ecd9e606abb9eb433234416"
 dependencies = [
  "bitflags",
  "btls-sys",
@@ -270,7 +270,7 @@ dependencies = [
 [[package]]
 name = "btls-sys"
 version = "0.5.6"
-source = "git+https://github.com/codeandsolder/btls-fast.git?rev=5ec10be4668abd5751721a03219354d4d2243473#5ec10be4668abd5751721a03219354d4d2243473"
+source = "git+https://github.com/codeandsolder/btls-fast.git?rev=b3fff76884844d084ecd9e606abb9eb433234416#b3fff76884844d084ecd9e606abb9eb433234416"
 dependencies = [
  "bindgen",
  "cmake",
@@ -1332,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "octets"
 version = "0.3.7"
-source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=ee6a951d2580d62047e3bf7bd0d05173e5a7ee81#ee6a951d2580d62047e3bf7bd0d05173e5a7ee81"
+source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=de9f420f7a4c1e664005c6e5f592fccbb8e599df#de9f420f7a4c1e664005c6e5f592fccbb8e599df"
 
 [[package]]
 name = "once_cell"
@@ -1464,7 +1464,7 @@ dependencies = [
 [[package]]
 name = "quiche"
 version = "0.30.0"
-source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=ee6a951d2580d62047e3bf7bd0d05173e5a7ee81#ee6a951d2580d62047e3bf7bd0d05173e5a7ee81"
+source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=de9f420f7a4c1e664005c6e5f592fccbb8e599df#de9f420f7a4c1e664005c6e5f592fccbb8e599df"
 dependencies = [
  "bytes",
  "either",
@@ -1929,7 +1929,7 @@ dependencies = [
 [[package]]
 name = "tokio-btls"
 version = "0.5.6"
-source = "git+https://github.com/codeandsolder/btls-fast.git?rev=5ec10be4668abd5751721a03219354d4d2243473#5ec10be4668abd5751721a03219354d4d2243473"
+source = "git+https://github.com/codeandsolder/btls-fast.git?rev=b3fff76884844d084ecd9e606abb9eb433234416#b3fff76884844d084ecd9e606abb9eb433234416"
 dependencies = [
  "btls",
  "btls-sys",
@@ -2414,7 +2414,7 @@ dependencies = [
 [[package]]
 name = "wreq"
 version = "0.16.1"
-source = "git+https://github.com/codeandsolder/wreq-exp.git?rev=581a99d7097b5c8483e3a67dc511b12ca8fed351#581a99d7097b5c8483e3a67dc511b12ca8fed351"
+source = "git+https://github.com/codeandsolder/wreq-exp.git?rev=4848675b1c02e838ca40b6a4d5fbd07990805587#4848675b1c02e838ca40b6a4d5fbd07990805587"
 dependencies = [
  "base64",
  "btls",
@@ -2446,7 +2446,7 @@ dependencies = [
 [[package]]
 name = "wreq-util"
 version = "0.2.0"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?tag=wreq-util-v0.0.4#e9bc2ad6ecb29abe63edb97e73ff7afe7f700683"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?tag=wreq-util-v0.0.5#a79e46ba3e56b6d95f1424f9f9ab370c36763a6d"
 dependencies = [
  "brotli",
  "flate2",

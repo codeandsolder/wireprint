@@ -30,12 +30,12 @@ hyper-util = { version = "=0.1.21", features = ["client", "client-legacy", "http
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 tokio-util = { version = "0.7", features = ["io"], optional = true }
 tower-service = { version = "0.3", optional = true }
-btls = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "5ec10be4668abd5751721a03219354d4d2243473" }
-btls-sys = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "5ec10be4668abd5751721a03219354d4d2243473" }
+btls = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "b3fff76884844d084ecd9e606abb9eb433234416" }
+btls-sys = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "b3fff76884844d084ecd9e606abb9eb433234416" }
 foreign-types = "0.5"
 # Use quiche's native TLS FFI, backed by the same unprefixed BoringSSL as Wreq.
 # The raw wire API avoids an observer-specific SSL callback.
-quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", rev = "ee6a951d2580d62047e3bf7bd0d05173e5a7ee81", default-features = false, optional = true }
+quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", rev = "de9f420f7a4c1e664005c6e5f592fccbb8e599df", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive"] }
 futures-util = { version = "0.3", optional = true }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"], optional = true }
@@ -45,14 +45,14 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1.52", features = ["io-util", "macros", "net", "rt-multi-thread", "time"], optional = true }
 url = "2.5"
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "581a99d7097b5c8483e3a67dc511b12ca8fed351" }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "4848675b1c02e838ca40b6a4d5fbd07990805587" }
 wireprint-transport = { path = "crates/wireprint-transport", version = "0.1.0" }
 
 [dev-dependencies]
 pretty_assertions = "1"
 
 [patch.crates-io]
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "581a99d7097b5c8483e3a67dc511b12ca8fed351" }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "4848675b1c02e838ca40b6a4d5fbd07990805587" }
 
 zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast.git", rev = "1ec3a5612ee28803a7756fa52bd013389507a2db" }
 [lints]

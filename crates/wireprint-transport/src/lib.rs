@@ -492,7 +492,6 @@ fn low_fidelity_tls_options() -> TlsOptions {
         .ech_grease(None)
         .permute_extensions(false)
         .grease_enabled(false)
-        .grease_sigalgs_enabled(false)
         .curves_list("P-256")
         .build()
 }
