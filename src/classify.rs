@@ -1,3 +1,4 @@
+use crate::body::{permits_response_body, semantic_body};
 use crate::html::{attribute, document_tokens, find_raw_text, is_inline_script};
 use crate::model::{Header, Outcome, OutcomeKind, header_values};
 use crate::path::has_anubis_challenge_scripts;
@@ -5,7 +6,7 @@ use html5gum::Token;
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub const OUTCOME_CLASSIFIER_VERSION: &str = "builtin-v9";
+pub const OUTCOME_CLASSIFIER_VERSION: &str = "builtin-v10";
 
 // Prefer first-party action markers over generic HTTP status heuristics.
 fn explicit_vendor_challenge(headers: &[Header], body: &[u8], lower: &str) -> Option<Outcome> {
@@ -350,6 +351,11 @@ fn corpus_document_gate(status: u16, lower: &str) -> Option<Outcome> {
 
 #[must_use = "the response classification is returned rather than stored"]
 pub fn classify_response(status: u16, headers: &[Header], body: &[u8]) -> Outcome {
+    let body = if permits_response_body(status) {
+        semantic_body(headers, body)
+    } else {
+        &[]
+    };
     let lower = String::from_utf8_lossy(body).to_ascii_lowercase();
     let mut evidence = Vec::new();
 

@@ -1,8 +1,8 @@
-# Response challenge outcomes (builtin-v9)
+# Response challenge outcomes (builtin-v10)
 
-Version 9 uses HTML tokenization for Anubis, reCAPTCHA and DataDome document structures. Attribute names and values must be actual parsed attributes, not quoted lookalikes or comments; template and foreign-content subtrees are excluded. Inline script markers are inspected only in executable inline script elements. This is bounded capture analysis, not a browser DOM or JavaScript execution. Version 8 aligned the Anubis outcome and network-path scanners on the same first 64 KiB of original captured bytes, even when invalid UTF-8 would expand during lossy decoding. The existing source-backed marker rules are otherwise unchanged.
+Version 10 applies the same representation eligibility to active probes, direct classification and passive replay: explicitly opaque media types, conflicting Content-Type fields and remaining non-identity content codings cannot provide textual body markers. Bodyless response statuses do not contribute body markers. Header-based actions are unaffected. Version 9 introduced HTML tokenization for Anubis, reCAPTCHA and DataDome document structures. Attribute names and values must be actual parsed attributes, not quoted lookalikes or comments; template and foreign-content subtrees are excluded. Inline script markers are inspected only in executable inline script elements. This is bounded capture analysis, not a browser DOM or JavaScript execution. Version 8 aligned the Anubis outcome and network-path scanners on the same first 64 KiB of original captured bytes, even when invalid UTF-8 would expand during lossy decoding. The existing source-backed marker rules are otherwise unchanged.
 
-`classify_response(status, headers, body)` determines the **observed response action**, separately from the unordered network-path participant recognizer (`builtin-path-v15`). These are different questions: a Cloudflare, DataDome, AWS WAF, or Anubis cookie does not by itself prove a challenge was issued.
+`classify_response(status, headers, body)` determines the **observed response action**, separately from the unordered network-path participant recognizer (`builtin-path-v16`). These are different questions: a Cloudflare, DataDome, AWS WAF, or Anubis cookie does not by itself prove a challenge was issued.
 
 ## Action-specific evidence
 
@@ -131,6 +131,6 @@ v6 suite is documented separately in Notion.
 wireprint classify --input response-rows.jsonl > response-classified.jsonl
 ```
 
-Each input row must be a JSON object with `status` (integer HTTP status), `headers` (Wireprint header array), and optional `body_prefix` (captured text or null). Output retains all original fields and replaces or writes `outcome` with `kind`, `classifier`, and `evidence`. Invalid types are rejected; an omitted body is **not invented**. Unlike the path classifier, the outcome classifier version is `builtin-v9`.
+Each input row must be a JSON object with `status` (integer HTTP status), `headers` (Wireprint header array), and optional `body_prefix` (captured text or null). Output retains all original fields and replaces or writes `outcome` with `kind`, `classifier`, and `evidence`. Invalid types are rejected; an omitted body is **not invented**. Unlike the path classifier, the outcome classifier version is `builtin-v10`.
 
 The archived normalized response-header index has independently verified weighted counts of 749 `CF-Mitigated: challenge`, 21 `X-Amzn-Waf-Action: challenge`, 10 `X-Amzn-Waf-Action: captcha`, and 69 `X-DataDome: protected` **presence** signatures. These are weighted response-signature counts, **not** numbers of distinct hosts, enforced CAPTCHA actions or proven user sessions. Full methodology, positive and negative controls, and corpus-replay details live on the focused Notion research page, not in this durable high-level reference.

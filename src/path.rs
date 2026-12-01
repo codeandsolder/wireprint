@@ -1,6 +1,6 @@
 use crate::model::{Header, PathElement, PathElementRole, header_values};
 
-pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v15";
+pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v16";
 
 fn has_header(headers: &[Header], name: &str) -> bool {
     header_values(headers, name).next().is_some()
@@ -1846,7 +1846,7 @@ pub fn detect_path_elements(headers: &[Header]) -> Vec<PathElement> {
 #[must_use = "the detected path evidence is returned rather than stored"]
 pub fn detect_path_elements_with_body(headers: &[Header], body: &[u8]) -> Vec<PathElement> {
     let mut elements = detect_path_elements(headers);
-    if has_anubis_challenge_scripts(body) {
+    if has_anubis_challenge_scripts(crate::body::semantic_body(headers, body)) {
         add(
             &mut elements,
             PathElementRole::BotManagement,

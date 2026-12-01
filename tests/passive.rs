@@ -205,3 +205,59 @@ fn inconsistent_h2_ack_metadata_cannot_invent_an_ack() {
     assert!(preface.control_order.is_empty());
     assert!(preface.exact_match.is_none());
 }
+
+#[test]
+fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::Result<()> {
+    let mut observation: Observation =
+        serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
+    let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
+    for (status, headers) in [
+        (
+            200,
+            vec![Header {
+                name: "Content-Type".into(),
+                value: "image/png; filename=html".into(),
+            }],
+        ),
+        (
+            200,
+            vec![
+                Header {
+                    name: "Content-Encoding".into(),
+                    value: "gzip".into(),
+                },
+                Header {
+                    name: "Content-Type".into(),
+                    value: "text/html".into(),
+                },
+            ],
+        ),
+        (
+            204,
+            vec![Header {
+                name: "Content-Type".into(),
+                value: "text/html".into(),
+            }],
+        ),
+    ] {
+        observation.status = Some(status);
+        observation.response_headers = headers;
+        observation.body_truncated = Some(true);
+        classify_observation(&mut observation, Some(body))?;
+        assert_eq!(
+            observation.outcome.as_ref().map(|outcome| &outcome.kind),
+            Some(&wireprint::OutcomeKind::ContentLike)
+        );
+        assert!(
+            !observation
+                .path_elements
+                .iter()
+                .any(|element| element.product == "anubis")
+        );
+        assert_eq!(observation.body_captured_bytes, Some(body.len()));
+        assert!(observation.body_prefix_sha256.is_some());
+        assert!(observation.body_template_sha256.is_none());
+        assert!(observation.body_truncated.is_none());
+    }
+    Ok(())
+}

@@ -6,6 +6,7 @@
 //! primitives used by the `wireprint` command-line binary.
 
 pub mod address_family;
+mod body;
 pub mod cf_ray;
 pub mod classify;
 #[cfg(feature = "active-probes")]

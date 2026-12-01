@@ -15,6 +15,7 @@ use tokio::net::ToSocketAddrs;
 use tokio::time::Instant;
 
 use crate::address_family::AddressFamily;
+use crate::body::permits_response_body;
 use crate::cf_ray::detect_cf_ray_provenance;
 use crate::classify_response;
 use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
@@ -296,37 +297,23 @@ pub async fn capture_classified_response<R: AsyncBufRead + Send + 'static>(
     status: u16,
     deadline: Option<Instant>,
 ) -> ClassifiedResponse {
-    let captured =
-        if status == 204 || status == 205 || status == 304 || (100..200).contains(&status) {
-            CapturedBody {
-                body: Vec::new(),
-                error: None,
-                truncated: false,
-            }
-        } else {
-            capture_body(reader, &mut headers, limit, content_length, deadline).await
-        };
-    let opaque = headers
-        .iter()
-        .filter(|field| field.name.eq_ignore_ascii_case("content-encoding"))
-        .flat_map(|field| field.value.split(','))
-        .any(|coding| {
-            let coding = coding.trim();
-            !coding.is_empty() && !coding.eq_ignore_ascii_case("identity")
-        });
-    let semantic_body = if opaque {
-        &[][..]
+    let captured = if !permits_response_body(status) {
+        CapturedBody {
+            body: Vec::new(),
+            error: None,
+            truncated: false,
+        }
     } else {
-        captured.body.as_slice()
+        capture_body(reader, &mut headers, limit, content_length, deadline).await
     };
-    let evidence = if opaque {
-        opaque_body_evidence(&captured.body)
-    } else {
+    let evidence = if permits_response_body(status) {
         body_evidence(&headers, &captured.body)
+    } else {
+        opaque_body_evidence(&captured.body)
     };
     ClassifiedResponse {
-        outcome: classify_response(status, &headers, semantic_body),
-        path_elements: detect_path_elements_with_body(&headers, semantic_body),
+        outcome: classify_response(status, &headers, &captured.body),
+        path_elements: detect_path_elements_with_body(&headers, &captured.body),
         cf_ray_provenance: detect_cf_ray_provenance(&headers),
         evidence,
         captured_bytes: captured.body.len(),
