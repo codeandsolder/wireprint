@@ -1,4 +1,6 @@
-# Response challenge outcomes (builtin-v7)
+# Response challenge outcomes (builtin-v8)
+
+Version 8 aligns the Anubis outcome and network-path scanners on the same first 64 KiB of original captured bytes, even when invalid UTF-8 would expand during lossy decoding. The existing source-backed marker rules are otherwise unchanged.
 
 `classify_response(status, headers, body)` determines the **observed response action**, separately from the unordered network-path participant recognizer (`builtin-path-v14`). These are different questions: a Cloudflare, DataDome, AWS WAF, or Anubis cookie does not by itself prove a challenge was issued.
 
@@ -129,6 +131,6 @@ v6 suite is documented separately in Notion.
 wireprint classify --input response-rows.jsonl > response-classified.jsonl
 ```
 
-Each input row must be a JSON object with `status` (integer HTTP status), `headers` (Wireprint header array), and optional `body_prefix` (captured text or null). Output retains all original fields and replaces or writes `outcome` with `kind`, `classifier`, and `evidence`. Invalid types are rejected; an omitted body is **not invented**. Unlike the path classifier, the outcome classifier version is `builtin-v7`.
+Each input row must be a JSON object with `status` (integer HTTP status), `headers` (Wireprint header array), and optional `body_prefix` (captured text or null). Output retains all original fields and replaces or writes `outcome` with `kind`, `classifier`, and `evidence`. Invalid types are rejected; an omitted body is **not invented**. Unlike the path classifier, the outcome classifier version is `builtin-v8`.
 
 The archived normalized response-header index has independently verified weighted counts of 749 `CF-Mitigated: challenge`, 21 `X-Amzn-Waf-Action: challenge`, 10 `X-Amzn-Waf-Action: captcha`, and 69 `X-DataDome: protected` **presence** signatures. These are weighted response-signature counts, **not** numbers of distinct hosts, enforced CAPTCHA actions or proven user sessions. Full methodology, positive and negative controls, and corpus-replay details live on the focused Notion research page, not in this durable high-level reference.

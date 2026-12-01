@@ -5,7 +5,7 @@
 //! On a cache HIT, Origin-Cf-Ray may be preserved from an earlier cache-fill
 //! response; its ID or colo need not describe work done for the current request.
 
-use crate::model::{CfRayHeaderValue, CfRayProvenance, CfRayRelation, Header};
+use crate::model::{CfRayHeaderValue, CfRayProvenance, CfRayRelation, Header, header_values};
 
 pub const CF_RAY_PROVENANCE_VERSION: &str = "builtin-cf-ray-provenance-v1";
 
@@ -37,18 +37,14 @@ fn parse_value(raw: &str) -> CfRayHeaderValue {
 /// A reported header may be historical cache metadata, not request-local.
 #[must_use = "the detected provenance is returned rather than stored"]
 pub fn detect_cf_ray_provenance(headers: &[Header]) -> Option<CfRayProvenance> {
-    let origin_cf_ray = headers
-        .iter()
-        .filter(|header| header.name.eq_ignore_ascii_case("origin-cf-ray"))
-        .map(|header| parse_value(&header.value))
+    let origin_cf_ray = header_values(headers, "origin-cf-ray")
+        .map(parse_value)
         .collect::<Vec<_>>();
     if origin_cf_ray.is_empty() {
         return None;
     }
-    let cf_ray = headers
-        .iter()
-        .filter(|header| header.name.eq_ignore_ascii_case("cf-ray"))
-        .map(|header| parse_value(&header.value))
+    let cf_ray = header_values(headers, "cf-ray")
+        .map(parse_value)
         .collect::<Vec<_>>();
 
     let relation = if cf_ray.is_empty() {

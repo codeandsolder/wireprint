@@ -42,6 +42,17 @@ pub struct Header {
     pub value: String,
 }
 
+/// Iterate every matching HTTP field in original order without combining values.
+pub(crate) fn header_values<'a>(
+    headers: &'a [Header],
+    name: &str,
+) -> impl Iterator<Item = &'a str> {
+    headers
+        .iter()
+        .filter(move |header| header.name.eq_ignore_ascii_case(name))
+        .map(|header| header.value.as_str())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RequestProfile {
     pub name: String,
