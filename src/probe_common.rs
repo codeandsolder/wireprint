@@ -68,7 +68,7 @@ pub async fn resolve_candidates(
     Ok(out)
 }
 
-pub(crate) async fn emit_probe_batch(
+pub async fn emit_probe_batch(
     targets: &[String],
     delay: Duration,
     probe: impl AsyncFn(&str) -> Observation,
@@ -83,16 +83,16 @@ pub(crate) async fn emit_probe_batch(
     Ok(())
 }
 
-pub(crate) struct ResolvedHttpsTarget {
-    pub(crate) url: url::Url,
-    pub(crate) host: String,
-    pub(crate) peer: SocketAddr,
+pub struct ResolvedHttpsTarget {
+    pub url: url::Url,
+    pub host: String,
+    pub peer: SocketAddr,
     candidates: Vec<SocketAddr>,
     resolution_unix_ms: u128,
 }
 
 impl ResolvedHttpsTarget {
-    pub(crate) async fn capture_dns(&self) -> DnsProvenance {
+    pub async fn capture_dns(&self) -> DnsProvenance {
         let routing = RoutingDnsSnapshotter::new().capture(&self.host).await;
         DnsProvenance {
             classifier: DNS_CAPTURE_VERSION.into(),
@@ -107,7 +107,7 @@ impl ResolvedHttpsTarget {
     }
 }
 
-pub(crate) async fn resolve_https_target(
+pub async fn resolve_https_target(
     target: &str,
     family: AddressFamily,
 ) -> Result<ResolvedHttpsTarget> {
