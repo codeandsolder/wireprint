@@ -24,7 +24,7 @@ jobs:
     name: Native nightly Linux checks and tests
     permissions:
       contents: read
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@e729629bbe50587a859aecc7da8d606878490e88 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@9a5b41e92d85ff62adafb87af52660dcf26abddf # main
     with:
       runner: ubuntu-26.04
       rust-components: "clippy rustfmt"
@@ -62,7 +62,7 @@ jobs:
     name: CI merge gate
     if: ${{ always() }}
     needs: [rust-current-linux]
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@e729629bbe50587a859aecc7da8d606878490e88 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@9a5b41e92d85ff62adafb87af52660dcf26abddf # main
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
