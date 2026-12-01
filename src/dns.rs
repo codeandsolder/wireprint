@@ -201,11 +201,9 @@ pub(crate) async fn bounded_dns_lookup(
 ) -> Result<Lookup, String> {
     // A diagnostic query may have a shorter enclosing probe deadline.
     let now = Instant::now();
-    let budget = deadline.map_or(resolver.options().timeout, |deadline| {
-        resolver
-            .options()
-            .timeout
-            .min(deadline.saturating_duration_since(now))
+    let timeout = resolver.options().timeout;
+    let budget = deadline.map_or(timeout, |deadline| {
+        timeout.min(deadline.saturating_duration_since(now))
     });
     if budget.is_zero() {
         return Err(format!(
