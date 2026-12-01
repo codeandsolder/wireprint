@@ -996,6 +996,7 @@ fn classify_names<'a>(
 }
 
 /// Preserve every reachable CNAME target from independent DNS answers.
+///
 /// Keep broad and specific claims distinct until endpoint fusion can establish
 /// that both are bound to the selected peer, not merely present in the union.
 #[must_use = "the detected routing evidence is returned rather than stored"]
