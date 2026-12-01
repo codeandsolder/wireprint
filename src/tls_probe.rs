@@ -154,7 +154,7 @@ struct BlockingTlsResult {
 }
 
 /// Recalculate the socket timeout before each underlying BIO operation.
-/// A fixed SO_RCVTIMEO alone lets a drip-fed peer extend a handshake forever.
+/// A fixed `SO_RCVTIMEO` alone lets a drip-fed peer extend a handshake forever.
 #[derive(Debug)]
 struct DeadlineStream {
     stream: TcpStream,
