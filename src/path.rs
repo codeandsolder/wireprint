@@ -1,6 +1,6 @@
 use crate::model::{Header, PathElement, PathElementRole, header_values};
 
-pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v15";
+pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v16";
 
 fn has_header(headers: &[Header], name: &str) -> bool {
     header_values(headers, name).next().is_some()
@@ -1841,12 +1841,12 @@ pub fn detect_path_elements(headers: &[Header]) -> Vec<PathElement> {
 ///
 /// Unlike the header-only scanner, this additionally recognizes Anubis
 /// challenge pages from the two script tags authored by Anubis itself.
-/// Only the first 64 KiB is inspected. HTTP/3's header-only observer should
+/// The body must be decoded; only the first 64 KiB is inspected. HTTP/3's header-only observer should
 /// continue to use `detect_path_elements`.
 #[must_use = "the detected path evidence is returned rather than stored"]
 pub fn detect_path_elements_with_body(headers: &[Header], body: &[u8]) -> Vec<PathElement> {
     let mut elements = detect_path_elements(headers);
-    if has_anubis_challenge_scripts(body) {
+    if has_anubis_challenge_scripts(crate::body::semantic_body(headers, body)) {
         add(
             &mut elements,
             PathElementRole::BotManagement,

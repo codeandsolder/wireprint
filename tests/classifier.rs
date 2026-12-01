@@ -114,7 +114,7 @@ fn aws_waf_captcha_header_is_a_captcha_even_with_uninformative_body() {
     }];
     let out = classify_response(405, &headers, b"");
     assert_eq!(out.kind, OutcomeKind::Captcha);
-    assert_eq!(out.classifier, "builtin-v9");
+    assert_eq!(out.classifier, "builtin-v10");
     assert_eq!(out.evidence, ["header:x-amzn-waf-action=captcha"]);
 }
 
@@ -244,7 +244,7 @@ fn edgeone_captcha_interstitial_is_detected_even_as_http_200() {
 <script src="https://gcaptcha.eo.gtimg.com/TEOCaptchaWidgetV1-global.js"></script>
 </head><body><div id="captcha"></div><footer>Protected by Tencent Cloud EdgeOne</footer></body></html>"#;
     let result = classify_response(200, &[], body);
-    assert_eq!(result.classifier, "builtin-v9");
+    assert_eq!(result.classifier, "builtin-v10");
     assert_eq!(result.kind, OutcomeKind::Captcha);
     assert_eq!(
         result.evidence,
@@ -423,7 +423,7 @@ fn hcdn_reserved_js_challenge_and_browser_check_are_joint_evidence() {
     for status in [200, 403] {
         let out = classify_response(status, &[], body);
         assert_eq!(out.kind, OutcomeKind::Challenge, "{status}");
-        assert_eq!(out.classifier, "builtin-v9");
+        assert_eq!(out.classifier, "builtin-v10");
         assert_eq!(out.evidence, ["body:hcdn-jschallenge+browser-check"]);
     }
 }
@@ -460,7 +460,7 @@ fn custom_security_verification_javascript_robot_check_is_challenge() {
 <p>This requires JavaScript. Enable JavaScript and then reload the page.</p></html>"#;
     let out = classify_response(405, &[], body);
     assert_eq!(out.kind, OutcomeKind::Challenge);
-    assert_eq!(out.classifier, "builtin-v9");
+    assert_eq!(out.classifier, "builtin-v10");
     assert_eq!(
         out.evidence,
         ["body:security-verification+javascript-robot-check"]
@@ -508,7 +508,7 @@ fn recaptcha_browser_verification_document_is_challenge_not_captcha() {
     for status in [200, 403] {
         let outcome = classify_response(status, &[], html);
         assert_eq!(outcome.kind, OutcomeKind::Challenge);
-        assert_eq!(outcome.classifier, "builtin-v9");
+        assert_eq!(outcome.classifier, "builtin-v10");
         assert_eq!(
             outcome.evidence,
             ["body:recaptcha-challengepage+browser-check"]
@@ -561,7 +561,7 @@ fn datadome_presence_header_does_not_determine_enforcement_outcome() {
         let out = classify_response(status, &headers, b"<html>Ordinary page</html>");
         assert_eq!(out.kind, OutcomeKind::ContentLike);
         assert_eq!(out.evidence, [format!("status:{status}")]);
-        assert_eq!(out.classifier, "builtin-v9");
+        assert_eq!(out.classifier, "builtin-v10");
     }
     for status in [401, 403] {
         let out = classify_response(status, &headers, b"<html>Access denied</html>");
@@ -592,7 +592,7 @@ fn datadome_device_check_and_captcha_are_different_actions() {
             let out = classify_response(status, &header, body.as_bytes());
             assert_eq!(out.kind, expected, "{runtime} {status}");
             assert_eq!(out.evidence, [marker], "{runtime} {status}");
-            assert_eq!(out.classifier, "builtin-v9");
+            assert_eq!(out.classifier, "builtin-v10");
         }
     }
     let variants = [
@@ -665,7 +665,7 @@ fn datadome_service_body_roles_override_http_200_content_fallback() {
             let result = classify_response(status, &[], html.as_bytes());
             assert_eq!(result.kind, kind, "{class} {status}");
             assert_eq!(result.evidence, [evidence], "{class} {status}");
-            assert_eq!(result.classifier, "builtin-v9");
+            assert_eq!(result.classifier, "builtin-v10");
         }
     }
 }
@@ -790,5 +790,38 @@ fn structural_html_markers_accept_normal_html_attribute_syntax() {
     assert_eq!(
         classify_response(200, &[], recaptcha).kind,
         OutcomeKind::Challenge
+    );
+}
+
+#[test]
+fn body_markers_respect_representation_but_header_actions_remain_authoritative() {
+    let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
+    let headers = [Header {
+        name: "Content-Type".into(),
+        value: "application/octet-stream; filename=json".into(),
+    }];
+    assert_eq!(
+        classify_response(200, &headers, body).kind,
+        OutcomeKind::ContentLike
+    );
+    assert!(
+        !wireprint::detect_path_elements_with_body(&headers, body)
+            .iter()
+            .any(|element| element.product == "anubis")
+    );
+    let headers = [
+        headers[0].clone(),
+        Header {
+            name: "CF-Mitigated".into(),
+            value: "challenge".into(),
+        },
+    ];
+    assert_eq!(
+        classify_response(200, &headers, body).kind,
+        OutcomeKind::Challenge
+    );
+    assert_eq!(
+        classify_response(204, &[], body).kind,
+        OutcomeKind::ContentLike
     );
 }
