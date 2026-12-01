@@ -1,15 +1,18 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use hickory_resolver::TokioResolver;
+use hickory_resolver::{TokioResolver, lookup::Lookup};
+use ipnet::IpNet;
+use moka::{Expiry, sync::Cache};
 
 use crate::model::{Observation, RoutingContext, RoutingContextSnapshot};
 use crate::probe_common::unix_ms;
 
-pub const ROUTING_CONTEXT_VERSION: &str = "builtin-routing-context-v1";
+pub const ROUTING_CONTEXT_VERSION: &str = "builtin-routing-context-v2";
 const CYMRU_SOURCE: &str = "team-cymru-ip-to-asn";
 const CYMRU_V4_ZONE: &str = "origin.asn.cymru.com";
 const CYMRU_V6_ZONE: &str = "origin6.asn.cymru.com";
@@ -19,8 +22,46 @@ const CYMRU_ASN_ZONE: &str = "asn.cymru.com";
 pub struct RoutingContextCollector {
     resolver: Option<Arc<TokioResolver>>,
     init_error: Option<Arc<str>>,
-    cache: Arc<Mutex<HashMap<IpAddr, RoutingContextSnapshot>>>,
-    as_name_cache: Arc<Mutex<HashMap<u32, Option<String>>>>,
+    cache: Cache<IpAddr, Expiring<RoutingContextSnapshot>>,
+    as_name_cache: Cache<u32, Expiring<Option<String>>>,
+}
+
+#[derive(Clone)]
+struct Expiring<T> {
+    value: T,
+    valid_until: Instant,
+}
+
+struct DnsExpiry;
+
+impl<K, T> Expiry<K, Expiring<T>> for DnsExpiry {
+    fn expire_after_create(
+        &self,
+        _key: &K,
+        value: &Expiring<T>,
+        created_at: Instant,
+    ) -> Option<Duration> {
+        Some(value.valid_until.saturating_duration_since(created_at))
+    }
+
+    fn expire_after_update(
+        &self,
+        _key: &K,
+        value: &Expiring<T>,
+        updated_at: Instant,
+        _duration_until_expiry: Option<Duration>,
+    ) -> Option<Duration> {
+        Some(value.valid_until.saturating_duration_since(updated_at))
+    }
+}
+
+fn dns_cache<K: std::hash::Hash + Eq + Send + Sync + 'static, T: Clone + Send + Sync + 'static>(
+    capacity: u64,
+) -> Cache<K, Expiring<T>> {
+    Cache::builder()
+        .max_capacity(capacity)
+        .expire_after(DnsExpiry)
+        .build()
 }
 
 impl fmt::Debug for RoutingContextCollector {
@@ -45,11 +86,14 @@ impl RoutingContextCollector {
             Ok(resolver) => (Some(Arc::new(resolver)), None),
             Err(error) => (None, Some(Arc::from(error.to_string()))),
         };
+        let capacity = resolver
+            .as_ref()
+            .map_or(0, |resolver| resolver.options().cache_size);
         Self {
             resolver,
             init_error,
-            cache: Arc::new(Mutex::new(HashMap::new())),
-            as_name_cache: Arc::new(Mutex::new(HashMap::new())),
+            cache: dns_cache(capacity),
+            as_name_cache: dns_cache(capacity),
         }
     }
 
@@ -58,83 +102,75 @@ impl RoutingContextCollector {
     /// A snapshot is returned even on lookup failure so a routing-context
     /// enrichment outage cannot turn the target probe itself into a failure.
     pub async fn collect(&self, address: IpAddr) -> RoutingContextSnapshot {
-        if let Some(mut cached) = self.cached(address) {
-            cached.lookup_reused = true;
-            return cached;
+        if let Some(cached) = self.cache.get(&address) {
+            let mut snapshot = cached.value;
+            snapshot.lookup_reused = true;
+            return snapshot;
         }
 
-        let snapshot = match self.collect_uncached(address).await {
-            Ok(snapshot) => snapshot,
+        let observed_unix_ms = unix_ms();
+        match self.collect_uncached(address, observed_unix_ms).await {
+            Ok(snapshot) => {
+                // Incomplete lookups must be retried, not cached as successful.
+                if snapshot.value.error.is_none() {
+                    self.cache.insert(address, snapshot.clone());
+                }
+                snapshot.value
+            }
             Err(error) => RoutingContextSnapshot {
                 classifier: ROUTING_CONTEXT_VERSION.into(),
                 source: CYMRU_SOURCE.into(),
                 resource: address.to_string(),
-                observed_unix_ms: unix_ms(),
+                observed_unix_ms,
                 lookup_reused: false,
                 contexts: Vec::new(),
                 error: Some(format!("{error:#}")),
             },
-        };
-        let _ = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(address, snapshot.clone());
-        snapshot
+        }
     }
 
-    fn cached(&self, address: IpAddr) -> Option<RoutingContextSnapshot> {
-        self.cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&address)
-            .cloned()
-    }
-
-    async fn collect_uncached(&self, address: IpAddr) -> Result<RoutingContextSnapshot> {
-        let observed_unix_ms = unix_ms();
-        let Some(resolver) = &self.resolver else {
-            bail!(
-                "Team Cymru resolver unavailable: {}",
-                self.init_error
-                    .as_deref()
-                    .unwrap_or("unknown resolver init error")
-            );
-        };
+    async fn collect_uncached(
+        &self,
+        address: IpAddr,
+        observed_unix_ms: u128,
+    ) -> Result<Expiring<RoutingContextSnapshot>> {
         let query_name = origin_query_name(address);
-        let lookup = resolver
-            .txt_lookup(query_name.clone())
-            .await
-            .with_context(|| format!("Team Cymru origin lookup {query_name}"))?;
+        let lookup = self.lookup(&query_name).await?;
 
-        let mut origins = Vec::new();
+        let mut valid_until = lookup.valid_until();
+        let mut partial_errors = Vec::new();
+        // Keep valid siblings even when a TXT record is malformed or unrelated.
+        // A prefix can have multiple origins: retain each distinct (prefix, ASN).
+        let mut unique = BTreeMap::<(IpNet, u32), OriginRecord>::new();
         for record in lookup.answers() {
             if let hickory_resolver::proto::rr::RData::TXT(txt) = &record.data {
                 let raw = txt_to_string(txt);
-                origins.extend(
-                    parse_origin_record(&raw)
-                        .with_context(|| format!("parse Team Cymru origin TXT {raw:?}"))?,
-                );
+                match parse_origin_record(address, &raw) {
+                    Ok(origins) => {
+                        for origin in origins {
+                            let _ = unique.entry((origin.prefix, origin.asn)).or_insert(origin);
+                        }
+                    }
+                    Err(error) => {
+                        partial_errors.push(format!("parse origin TXT {raw:?}: {error:#}"))
+                    }
+                }
             }
         }
-        if origins.is_empty() {
-            bail!("Team Cymru origin lookup returned no TXT records for {address}");
+        if unique.is_empty() {
+            bail!(
+                "Team Cymru origin lookup returned no valid TXT records for {address}: {}",
+                partial_errors.join("; ")
+            );
         }
 
-        // A prefix may legitimately be visible with multiple origins. Keep one
-        // context per (prefix, ASN) pair rather than choosing a winner.
-        let mut unique = BTreeMap::<(String, u32), OriginRecord>::new();
-        for origin in origins {
-            let _ = unique
-                .entry((origin.prefix.clone(), origin.asn))
-                .or_insert(origin);
-        }
-
-        let mut contexts = Vec::new();
-        let mut partial_errors = Vec::new();
+        let mut contexts = Vec::with_capacity(unique.len());
         for ((_prefix, asn), origin) in unique {
             let as_name = match self.as_name(asn).await {
-                Ok(name) => name,
+                Ok(name) => {
+                    valid_until = valid_until.min(name.valid_until);
+                    name.value
+                }
                 Err(error) => {
                     partial_errors.push(format!("AS{asn}: {error:#}"));
                     None
@@ -158,66 +194,73 @@ impl RoutingContextCollector {
                 evidence.push("team-cymru-asn-name".into());
             }
             contexts.push(RoutingContext {
-                prefix: Some(origin.prefix),
+                prefix: Some(origin.prefix.to_string()),
                 asn: Some(asn),
                 as_name,
                 evidence,
             });
         }
 
-        Ok(RoutingContextSnapshot {
-            classifier: ROUTING_CONTEXT_VERSION.into(),
-            source: CYMRU_SOURCE.into(),
-            resource: address.to_string(),
-            observed_unix_ms,
-            lookup_reused: false,
-            contexts,
-            error: (!partial_errors.is_empty()).then(|| partial_errors.join("; ")),
+        Ok(Expiring {
+            valid_until,
+            value: RoutingContextSnapshot {
+                classifier: ROUTING_CONTEXT_VERSION.into(),
+                source: CYMRU_SOURCE.into(),
+                resource: address.to_string(),
+                observed_unix_ms,
+                lookup_reused: false,
+                contexts,
+                error: (!partial_errors.is_empty()).then(|| partial_errors.join("; ")),
+            },
         })
     }
 
-    async fn as_name(&self, asn: u32) -> Result<Option<String>> {
-        let cached = self
-            .as_name_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&asn)
-            .cloned();
-        if let Some(cached) = cached {
-            return Ok(cached);
-        }
-
-        let Some(resolver) = &self.resolver else {
-            bail!(
+    async fn lookup(&self, query: &str) -> Result<Lookup> {
+        let resolver = self.resolver.as_ref().with_context(|| {
+            format!(
                 "Team Cymru resolver unavailable: {}",
                 self.init_error
                     .as_deref()
                     .unwrap_or("unknown resolver init error")
-            );
-        };
-        let query_name = format!("AS{asn}.{CYMRU_ASN_ZONE}");
-        let lookup = resolver
-            .txt_lookup(query_name.clone())
+            )
+        })?;
+        // These are service-owned fully qualified names, not search suffix candidates.
+        let name = format!("{query}.");
+        tokio::time::timeout(resolver.options().timeout, resolver.txt_lookup(name))
             .await
-            .with_context(|| format!("Team Cymru ASN-name lookup {query_name}"))?;
-        let mut name = None;
+            .with_context(|| format!("Team Cymru lookup {query} timed out"))?
+            .with_context(|| format!("Team Cymru lookup {query}"))
+    }
+
+    async fn as_name(&self, asn: u32) -> Result<Expiring<Option<String>>> {
+        if let Some(cached) = self.as_name_cache.get(&asn) {
+            return Ok(cached);
+        }
+
+        let query_name = format!("AS{asn}.{CYMRU_ASN_ZONE}");
+        let lookup = self.lookup(&query_name).await?;
+        let mut errors = Vec::new();
         for record in lookup.answers() {
             if let hickory_resolver::proto::rr::RData::TXT(txt) = &record.data {
                 let raw = txt_to_string(txt);
-                if let Some(parsed) = parse_asn_record(&raw)?
-                    && parsed.asn == asn
-                {
-                    name = parsed.name;
-                    break;
+                match parse_asn_record(&raw) {
+                    Ok(Some(parsed)) if parsed.asn == asn => {
+                        let name = Expiring {
+                            value: parsed.name,
+                            valid_until: lookup.valid_until(),
+                        };
+                        self.as_name_cache.insert(asn, name.clone());
+                        return Ok(name);
+                    }
+                    Ok(_) => {}
+                    Err(error) => errors.push(error.to_string()),
                 }
             }
         }
-        let _ = self
-            .as_name_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(asn, name.clone());
-        Ok(name)
+        bail!(
+            "no matching Team Cymru name record for AS{asn}: {}",
+            errors.join("; ")
+        )
     }
 }
 
@@ -286,20 +329,23 @@ fn txt_to_string(txt: &hickory_resolver::proto::rr::rdata::TXT) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OriginRecord {
     asn: u32,
-    prefix: String,
+    prefix: IpNet,
     country: Option<String>,
     registry: Option<String>,
     allocated: Option<String>,
 }
 
-fn parse_origin_record(raw: &str) -> Result<Vec<OriginRecord>> {
+fn parse_origin_record(address: IpAddr, raw: &str) -> Result<Vec<OriginRecord>> {
     let fields = raw.split('|').map(str::trim).collect::<Vec<_>>();
     if fields.len() < 2 {
         bail!("expected at least ASN and prefix fields");
     }
-    let prefix = fields[1].to_owned();
-    if prefix.is_empty() {
-        bail!("empty BGP prefix");
+    let prefix = fields[1]
+        .parse::<IpNet>()
+        .context("invalid BGP prefix")?
+        .trunc();
+    if !prefix.contains(&address) {
+        bail!("BGP prefix {prefix} does not contain queried IP {address}");
     }
     let asns = parse_asn_list(fields[0])?;
     if asns.is_empty() {
@@ -312,7 +358,7 @@ fn parse_origin_record(raw: &str) -> Result<Vec<OriginRecord>> {
         .into_iter()
         .map(|asn| OriginRecord {
             asn,
-            prefix: prefix.clone(),
+            prefix,
             country: country.clone(),
             registry: registry.clone(),
             allocated: allocated.clone(),
@@ -320,14 +366,24 @@ fn parse_origin_record(raw: &str) -> Result<Vec<OriginRecord>> {
         .collect())
 }
 
+fn parse_asn(value: &str) -> Result<u32> {
+    let digits = if value
+        .get(..2)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("AS"))
+    {
+        &value[2..]
+    } else {
+        value
+    };
+    digits
+        .parse::<u32>()
+        .with_context(|| format!("parse ASN {value}"))
+}
+
 fn parse_asn_list(value: &str) -> Result<Vec<u32>> {
     let mut out = value
         .split_whitespace()
-        .map(|item| {
-            item.trim_start_matches(['A', 'S', 'a', 's'])
-                .parse::<u32>()
-                .with_context(|| format!("parse ASN {item}"))
-        })
+        .map(parse_asn)
         .collect::<Result<Vec<_>>>()?;
     out.sort_unstable();
     out.dedup();
@@ -345,10 +401,8 @@ fn parse_asn_record(raw: &str) -> Result<Option<AsnRecord>> {
     if fields.is_empty() || fields[0].is_empty() {
         return Ok(None);
     }
-    let asn = fields[0]
-        .trim_start_matches(['A', 'S', 'a', 's'])
-        .parse::<u32>()
-        .with_context(|| format!("parse Team Cymru ASN record {raw:?}"))?;
+    let asn =
+        parse_asn(fields[0]).with_context(|| format!("parse Team Cymru ASN record {raw:?}"))?;
     Ok(Some(AsnRecord {
         asn,
         name: nonempty(fields.get(4).copied()),
@@ -428,6 +482,7 @@ mod tests {
     #[test]
     fn origin_parser_preserves_multi_origin_prefixes() {
         let parsed = parse_origin_record(
+            "203.0.113.10".parse().unwrap(),
             "64502 64500 64501 64500 | 203.0.113.0/24 | ZZ | test | 2026-01-01",
         )
         .unwrap();
@@ -438,8 +493,56 @@ mod tests {
         assert!(
             parsed
                 .iter()
-                .all(|record| record.prefix == "203.0.113.0/24")
+                .all(|record| record.prefix.to_string() == "203.0.113.0/24")
         );
+    }
+
+    #[test]
+    fn origin_prefix_is_canonical_and_contains_the_queried_address() {
+        for (ip, raw, expected) in [
+            ("203.0.113.10", "64500 | 203.0.113.123/24", "203.0.113.0/24"),
+            (
+                "2001:db8::10",
+                "AS64500 | 2001:db8::ffff/64",
+                "2001:db8::/64",
+            ),
+            ("192.0.2.1", "64500 | 0.0.0.0/0", "0.0.0.0/0"),
+            ("2001:db8::1", "64500 | ::/0", "::/0"),
+        ] {
+            let records = parse_origin_record(ip.parse().unwrap(), raw).unwrap();
+            assert_eq!(records[0].prefix.to_string(), expected);
+        }
+        for raw in [
+            "64500 | 198.51.100.0/24",
+            "64500 | 2001:db8::/32",
+            "64500 | 203.0.113.0/33",
+            "64500 | not-a-prefix",
+            "SAS64500 | 203.0.113.0/24",
+        ] {
+            assert!(
+                parse_origin_record("203.0.113.10".parse().unwrap(), raw).is_err(),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn cache_expiry_follows_dns_deadline_on_insert_and_update() {
+        let cache = dns_cache(10);
+        let fresh = Expiring {
+            value: 1,
+            valid_until: Instant::now() + Duration::from_secs(60),
+        };
+        let expired = Expiring {
+            value: 2,
+            valid_until: Instant::now(),
+        };
+        cache.insert(1, expired.clone());
+        assert!(cache.get(&1).is_none());
+        cache.insert(1, fresh);
+        assert_eq!(cache.get(&1).map(|entry| entry.value), Some(1));
+        cache.insert(1, expired);
+        assert!(cache.get(&1).is_none());
     }
 
     #[test]
@@ -479,7 +582,12 @@ mod tests {
 
     #[tokio::test]
     async fn cached_lookup_is_marked_reused_without_changing_observation_time() {
-        let collector = RoutingContextCollector::new();
+        let collector = RoutingContextCollector {
+            resolver: None,
+            init_error: None,
+            cache: dns_cache(10),
+            as_name_cache: dns_cache(10),
+        };
         let address: IpAddr = "203.0.113.10".parse().unwrap();
         let snapshot = RoutingContextSnapshot {
             classifier: ROUTING_CONTEXT_VERSION.into(),
@@ -495,16 +603,36 @@ mod tests {
             }],
             error: None,
         };
-        let _ = collector
-            .cache
-            .lock()
-            .unwrap()
-            .insert(address, snapshot.clone());
+        collector.cache.insert(
+            address,
+            Expiring {
+                value: snapshot.clone(),
+                valid_until: Instant::now() + Duration::from_secs(60),
+            },
+        );
 
         let reused = collector.collect(address).await;
         assert!(reused.lookup_reused);
         assert_eq!(reused.observed_unix_ms, 123);
         assert_eq!(reused.contexts, snapshot.contexts);
+    }
+
+    #[tokio::test]
+    async fn lookup_failures_are_never_reused() {
+        let collector = RoutingContextCollector {
+            resolver: None,
+            init_error: None,
+            cache: dns_cache(10),
+            as_name_cache: dns_cache(10),
+        };
+        let address = "203.0.113.10".parse().unwrap();
+        for _ in 0..2 {
+            let snapshot = collector.collect(address).await;
+            assert!(snapshot.error.is_some());
+            assert!(!snapshot.lookup_reused);
+            assert!(snapshot.contexts.is_empty());
+            assert!(collector.cache.get(&address).is_none());
+        }
     }
 
     #[test]
