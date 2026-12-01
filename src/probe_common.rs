@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder};
-use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, BufReader};
 use tokio::net::ToSocketAddrs;
 use tokio::time::Instant;
 
@@ -19,7 +19,7 @@ use crate::cf_ray::detect_cf_ray_provenance;
 use crate::classify_response;
 use crate::model::{CfRayProvenance, Header, Outcome, PathElement};
 pub use crate::passive::finalize_observation;
-use crate::passive::{BodyEvidence, body_evidence};
+use crate::passive::{BodyEvidence, body_evidence, opaque_body_evidence};
 use crate::path::detect_path_elements_with_body;
 
 pub fn unix_ms() -> u128 {
@@ -71,6 +71,71 @@ pub struct CapturedBody {
     pub truncated: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ContentCoding {
+    Gzip,
+    Brotli,
+    Deflate,
+}
+
+type BodyReader = Pin<Box<dyn AsyncRead + Send>>;
+
+// Bound decoder nesting (and hence poll recursion and buffering) separately
+// from the decoded output byte limit.
+const MAX_CONTENT_CODINGS: usize = 16;
+
+fn content_codings(headers: &[Header]) -> Result<Vec<ContentCoding>> {
+    let mut codings = Vec::new();
+    for coding in headers
+        .iter()
+        .filter(|field| field.name.eq_ignore_ascii_case("content-encoding"))
+        .flat_map(|field| field.value.split(','))
+    {
+        let coding = coding.trim();
+        if coding.is_empty() || coding.eq_ignore_ascii_case("identity") {
+            continue;
+        }
+        if codings.len() == MAX_CONTENT_CODINGS {
+            anyhow::bail!("content coding nesting exceeds {MAX_CONTENT_CODINGS}");
+        }
+        codings.push(
+            if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
+                ContentCoding::Gzip
+            } else if coding.eq_ignore_ascii_case("br") {
+                ContentCoding::Brotli
+            } else if coding.eq_ignore_ascii_case("deflate") {
+                ContentCoding::Deflate
+            } else {
+                anyhow::bail!("unsupported content coding: {coding}");
+            },
+        );
+    }
+    if !codings.is_empty()
+        && headers
+            .iter()
+            .any(|field| field.name.eq_ignore_ascii_case("content-range"))
+    {
+        anyhow::bail!("cannot decode a partial encoded representation");
+    }
+    Ok(codings)
+}
+
+fn decode_body(mut reader: BodyReader, codings: Vec<ContentCoding>) -> BodyReader {
+    for coding in codings.into_iter().rev() {
+        let buffered = BufReader::new(reader);
+        reader = match coding {
+            ContentCoding::Gzip => {
+                let mut decoder = GzipDecoder::new(buffered);
+                decoder.multiple_members(true);
+                Box::pin(decoder)
+            }
+            ContentCoding::Brotli => Box::pin(BrotliDecoder::new(buffered)),
+            ContentCoding::Deflate => Box::pin(ZlibDecoder::new(buffered)),
+        };
+    }
+    reader
+}
+
 /// Decode known content codings, remove invalidated representation headers,
 /// and read at most `limit` bytes plus one lookahead for truncation.
 pub async fn capture_body<R: AsyncBufRead + Send + 'static>(
@@ -80,26 +145,25 @@ pub async fn capture_body<R: AsyncBufRead + Send + 'static>(
     content_length: Option<u64>,
     deadline: Option<Instant>,
 ) -> CapturedBody {
-    let encoding = headers
-        .iter()
-        .find(|field| field.name.eq_ignore_ascii_case("content-encoding"))
-        .map(|field| field.value.to_ascii_lowercase());
-    let mut reader: Pin<Box<dyn AsyncRead + Send>> = match encoding.as_deref() {
-        Some("gzip") => Box::pin(GzipDecoder::new(reader)),
-        Some("br") => Box::pin(BrotliDecoder::new(reader)),
-        Some("deflate") => Box::pin(ZlibDecoder::new(reader)),
-        _ => Box::pin(reader),
+    let mut reader: BodyReader = Box::pin(reader);
+    let mut error = None;
+    let decoded = match content_codings(headers) {
+        Ok(codings) if !codings.is_empty() => {
+            reader = decode_body(reader, codings);
+            headers.retain(|field| {
+                !field.name.eq_ignore_ascii_case("content-encoding")
+                    && !field.name.eq_ignore_ascii_case("content-length")
+            });
+            true
+        }
+        Ok(_) => false,
+        Err(cause) => {
+            error = Some(cause.to_string());
+            false
+        }
     };
-    let decoded = matches!(encoding.as_deref(), Some("gzip" | "br" | "deflate"));
-    if decoded {
-        headers.retain(|field| {
-            !field.name.eq_ignore_ascii_case("content-encoding")
-                && !field.name.eq_ignore_ascii_case("content-length")
-        });
-    }
 
     let mut body = Vec::with_capacity(limit.min(64 * 1024));
-    let mut error = None;
     let mut truncated = !decoded && content_length.is_some_and(|length| length > limit as u64);
     let mut chunk = [0_u8; 8192];
     loop {
@@ -129,7 +193,12 @@ pub async fn capture_body<R: AsyncBufRead + Send + 'static>(
                 body.extend_from_slice(&chunk[..read]);
             }
             Err(read_error) => {
-                error = Some(read_error.to_string());
+                if let Some(previous) = error.as_mut() {
+                    use std::fmt::Write as _;
+                    let _ = write!(previous, "; {read_error}");
+                } else {
+                    error = Some(read_error.to_string());
+                }
                 break;
             }
         }
@@ -161,12 +230,39 @@ pub async fn capture_classified_response<R: AsyncBufRead + Send + 'static>(
     status: u16,
     deadline: Option<Instant>,
 ) -> ClassifiedResponse {
-    let captured = capture_body(reader, &mut headers, limit, content_length, deadline).await;
+    let captured =
+        if status == 204 || status == 205 || status == 304 || (100..200).contains(&status) {
+            CapturedBody {
+                body: Vec::new(),
+                error: None,
+                truncated: false,
+            }
+        } else {
+            capture_body(reader, &mut headers, limit, content_length, deadline).await
+        };
+    let opaque = headers
+        .iter()
+        .filter(|field| field.name.eq_ignore_ascii_case("content-encoding"))
+        .flat_map(|field| field.value.split(','))
+        .any(|coding| {
+            let coding = coding.trim();
+            !coding.is_empty() && !coding.eq_ignore_ascii_case("identity")
+        });
+    let semantic_body = if opaque {
+        &[][..]
+    } else {
+        captured.body.as_slice()
+    };
+    let evidence = if opaque {
+        opaque_body_evidence(&captured.body)
+    } else {
+        body_evidence(&headers, &captured.body)
+    };
     ClassifiedResponse {
-        outcome: classify_response(status, &headers, &captured.body),
-        path_elements: detect_path_elements_with_body(&headers, &captured.body),
+        outcome: classify_response(status, &headers, semantic_body),
+        path_elements: detect_path_elements_with_body(&headers, semantic_body),
         cf_ray_provenance: detect_cf_ray_provenance(&headers),
-        evidence: body_evidence(&headers, &captured.body),
+        evidence,
         captured_bytes: captured.body.len(),
         error: captured.error,
         truncated: captured.truncated,
@@ -177,7 +273,6 @@ pub async fn capture_classified_response<R: AsyncBufRead + Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::BufReader;
 
     fn header(name: &str, value: &str) -> Header {
         Header {
@@ -232,6 +327,101 @@ mod tests {
         assert_eq!(captured.error, None);
         assert!(!captured.truncated);
         assert_eq!(headers, vec![header("Content-Type", "text/plain")]);
+    }
+
+    #[tokio::test]
+    async fn stacked_codings_and_multiple_gzip_members_are_decoded_in_reverse_order() -> Result<()>
+    {
+        use async_compression::tokio::write::{GzipEncoder, ZlibEncoder};
+        use tokio::io::AsyncWriteExt as _;
+        let mut encoded = Vec::new();
+        for part in [b"hello".as_slice(), b" world".as_slice()] {
+            let mut gzip = GzipEncoder::new(Vec::new());
+            gzip.write_all(part).await?;
+            gzip.shutdown().await?;
+            encoded.extend(gzip.into_inner());
+        }
+        let mut zlib = ZlibEncoder::new(Vec::new());
+        zlib.write_all(&encoded).await?;
+        zlib.shutdown().await?;
+        let encoded = zlib.into_inner();
+        for mut headers in [
+            vec![header("Content-Encoding", "GZip, deflate")],
+            vec![
+                header("Content-Encoding", "gzip"),
+                header("content-encoding", "deflate"),
+            ],
+        ] {
+            let captured = capture_body(
+                BufReader::new(std::io::Cursor::new(encoded.clone())),
+                &mut headers,
+                64,
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(captured.body, b"hello world");
+            assert!(captured.error.is_none());
+            assert!(!captured.truncated);
+            assert!(headers.is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unsupported_and_partial_codings_preserve_raw_evidence() {
+        for headers in [
+            vec![
+                header("Content-Encoding", "gzip, unknown"),
+                header("Content-Type", "text/plain"),
+            ],
+            vec![
+                header("Content-Encoding", "gzip"),
+                header("Content-Range", "bytes 10-19/100"),
+                header("Content-Type", "text/plain"),
+            ],
+        ] {
+            let body = b"_cf_chl_opt /cdn-cgi/challenge-platform/";
+            let response = capture_classified_response(
+                BufReader::new(std::io::Cursor::new(body)),
+                headers.clone(),
+                128,
+                None,
+                200,
+                None,
+            )
+            .await;
+            assert_eq!(response.headers, headers);
+            assert!(response.error.is_some());
+            assert_eq!(response.captured_bytes, body.len());
+            assert_eq!(
+                response.outcome.kind,
+                crate::model::OutcomeKind::ContentLike
+            );
+            assert!(response.evidence.prefix.is_none());
+            assert!(response.evidence.template_sha256.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn bodyless_response_retains_representation_headers_without_false_truncation() {
+        let headers = vec![
+            header("Content-Encoding", "gzip"),
+            header("Content-Length", "1000"),
+        ];
+        let response = capture_classified_response(
+            BufReader::new(tokio::io::empty()),
+            headers.clone(),
+            64,
+            Some(1000),
+            304,
+            None,
+        )
+        .await;
+        assert_eq!(response.headers, headers);
+        assert!(response.error.is_none());
+        assert!(!response.truncated);
+        assert_eq!(response.captured_bytes, 0);
     }
 
     #[tokio::test]

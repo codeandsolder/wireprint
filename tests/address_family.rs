@@ -48,6 +48,7 @@ async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let target = format!("http://{}/", listener.local_addr()?);
+    let (seen_tx, mut seen_rx) = tokio::sync::mpsc::unbounded_channel();
     let server = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let mut stream = BufReader::new(stream);
@@ -57,6 +58,9 @@ async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<
                 if stream.read_line(&mut line).await? == 0 || line == "\r\n" {
                     break;
                 }
+            }
+            if seen_tx.send(()).is_err() {
+                break;
             }
             stream
                 .get_mut()
@@ -87,9 +91,19 @@ async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<
             address_family: AddressFamily::Ipv6,
             ..ProbeConfig::default()
         };
-        let observations = tokio::time::timeout(
+        let mut observations = Vec::new();
+        tokio::time::timeout(
             Duration::from_secs(3),
-            probe_batch(&request, &transport, std::slice::from_ref(&target), &config),
+            probe_batch(
+                &request,
+                &transport,
+                std::slice::from_ref(&target),
+                &config,
+                |observation| {
+                    observations.push(observation);
+                    Ok(())
+                },
+            ),
         )
         .await??;
         assert_eq!(observations[0].result, "error", "{}", transport.name);
@@ -98,12 +112,38 @@ async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<
             address_family: AddressFamily::Ipv4,
             ..config
         };
-        let observations = tokio::time::timeout(
+        let mut observations = Vec::new();
+        tokio::time::timeout(
             Duration::from_secs(3),
-            probe_batch(&request, &transport, std::slice::from_ref(&target), &config),
+            probe_batch(
+                &request,
+                &transport,
+                std::slice::from_ref(&target),
+                &config,
+                |observation| {
+                    observations.push(observation);
+                    Ok(())
+                },
+            ),
         )
         .await??;
         assert_eq!(observations[0].status, Some(200), "{}", transport.name);
+        assert!(seen_rx.try_recv().is_ok());
+        let targets = [target.clone(), target.clone()];
+        let failure = tokio::time::timeout(
+            Duration::from_secs(3),
+            probe_batch(&request, &transport, &targets, &config, |_| {
+                anyhow::bail!("sink stopped")
+            }),
+        )
+        .await?
+        .expect_err("sink error propagated");
+        assert_eq!(failure.to_string(), "sink stopped");
+        assert!(seen_rx.try_recv().is_ok());
+        assert!(
+            seen_rx.try_recv().is_err(),
+            "no second request after sink failure"
+        );
     }
     server.abort();
     Ok(())

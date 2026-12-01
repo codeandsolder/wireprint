@@ -49,19 +49,23 @@ impl Default for ProbeConfig {
 ///
 /// # Errors
 ///
-/// Returns an error when the selected transport cannot be configured or its client cannot be built.
+/// Returns an error when the selected transport cannot be configured, its client cannot be built,
+/// or the observation sink fails. The sink is called before beginning the next probe.
 pub async fn probe_batch(
     profile: &RequestProfile,
     transport: &TransportProfile,
     targets: &[String],
     config: &ProbeConfig,
-) -> Result<Vec<Observation>> {
+    mut emit: impl FnMut(Observation) -> Result<()>,
+) -> Result<()> {
     if matches!(
         transport.implementation.as_ref(),
         Some(TransportImplementation::HyperRustls { .. })
     ) {
-        return crate::hyper_probe::probe_batch_hyper_rustls(profile, transport, targets, config)
-            .await;
+        return crate::hyper_probe::probe_batch_hyper_rustls(
+            profile, transport, targets, config, emit,
+        )
+        .await;
     }
     let connection_resolver = RecordingResolver::new(config.address_family);
     let routing_resolver = RoutingDnsSnapshotter::new();
@@ -71,7 +75,14 @@ pub async fn probe_batch(
         .connect_timeout(Duration::from_secs(8))
         .dns_resolver(connection_resolver.clone())
         .local_address(family_bind_address(config.address_family));
-    let client = transport.configure(builder)?.build()?;
+    // Keep representation decoding in the shared observer, not the HTTP client.
+    let client = transport
+        .configure(builder)?
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
+        .build()?;
     let context = WreqProbeContext {
         client: &client,
         connection_resolver: &connection_resolver,
@@ -80,15 +91,13 @@ pub async fn probe_batch(
         transport,
         config,
     };
-    let mut observations = Vec::with_capacity(targets.len());
-
     for (index, target) in targets.iter().enumerate() {
         if index > 0 && !config.delay.is_zero() {
             tokio::time::sleep(config.delay).await;
         }
-        observations.push(probe_one(&context, target).await);
+        emit(probe_one(&context, target).await)?;
     }
-    Ok(observations)
+    Ok(())
 }
 
 struct WreqProbeContext<'a> {
@@ -105,12 +114,10 @@ struct WreqProbeContext<'a> {
     reason = "the request/response evidence state machine is easier to audit when its ordering remains contiguous"
 )]
 async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation {
-    let client = context.client;
     let connection_resolver = context.connection_resolver;
     let routing_resolver = context.routing_resolver;
     let profile = context.profile;
     let transport = context.transport;
-    let body_bytes = context.config.body_bytes;
     let vantage = context.config.vantage.clone();
     let routing_context_collector = context.config.routing_context_collector.as_ref();
     let started = Instant::now();
@@ -125,14 +132,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         }
     };
 
-    let request_future = async {
-        let mut request = client.get(target);
-        for header in &profile.headers {
-            request = request.header(header.name.as_str(), header.value.as_str());
-        }
-        request.send().await
-    };
-
+    let request_future = send_request(context, target);
     let (response, target_routing) = tokio::join!(request_future, routing_future);
     let response = match response {
         Ok(response) => response,
@@ -188,25 +188,19 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         }
     };
 
-    let status = response.status().as_u16();
-    let http_version = format!("{:?}", response.version());
-    let final_uri = response.uri().to_string();
+    let ReceivedResponse {
+        status,
+        http_version,
+        final_uri,
+        remote_addr,
+        h2_server_preface,
+        captured,
+    } = response;
     let final_host = host_from_url(&final_uri).or_else(|| target_host.clone());
-    let remote_addr = response.remote_addr();
     let remote = remote_addr.map(|value| value.to_string());
-    let content_length = response.content_length();
-    let h2_server_preface = crate::passive::h2_from_wreq_response(&response);
     let provider_signals = h2_server_preface
         .as_ref()
         .map_or_default(h2_provider_signals);
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(key, value)| Header {
-            name: key.as_str().to_ascii_lowercase(),
-            value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
-        })
-        .collect::<Vec<_>>();
     let routing = match (&target_host, &final_host, target_routing) {
         (Some(target_host), Some(final_host), Some(snapshot)) if target_host == final_host => {
             Some(snapshot)
@@ -220,14 +214,6 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         .map(|(host, routing)| dns_for_host(connection_resolver, host, resolver_cursor, routing));
     let selected_endpoint = selected_endpoint(remote_addr, dns.as_ref());
     let routing_elements = routing_elements_for_dns(dns.as_ref());
-
-    let stream = response
-        .bytes_stream()
-        .map_err(|error| io::Error::other(error.to_string()));
-    let reader = BufReader::new(StreamReader::new(stream));
-    let captured =
-        capture_classified_response(reader, headers, body_bytes, content_length, status, None)
-            .await;
 
     let mut observation = Observation {
         target: target.into(),
@@ -278,6 +264,87 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         enrich_routing_context(&mut observation, collector).await;
     }
     finalize_observation(observation)
+}
+
+struct ReceivedResponse {
+    status: u16,
+    http_version: String,
+    final_uri: String,
+    remote_addr: Option<std::net::SocketAddr>,
+    h2_server_preface: Option<crate::h2::H2ServerPreface>,
+    captured: crate::probe_common::ClassifiedResponse,
+}
+
+async fn send_request(
+    context: &WreqProbeContext<'_>,
+    target: &str,
+) -> Result<ReceivedResponse, wreq::Error> {
+    let profile = context.profile;
+    let transport = context.transport;
+    let client = context.client;
+    let mut request = client.get(target);
+    let auto_encoding = matches!(
+        transport.implementation,
+        Some(TransportImplementation::Builtin { .. })
+    );
+    let range = profile
+        .headers
+        .iter()
+        .any(|header| header.name.eq_ignore_ascii_case("range"));
+    for header in &profile.headers {
+        if !(auto_encoding && range && header.name.eq_ignore_ascii_case("accept-encoding")) {
+            request = request.header(header.name.as_str(), header.value.as_str());
+        }
+    }
+    if auto_encoding {
+        if range {
+            request = request.header("accept-encoding", "identity");
+        } else if !profile
+            .headers
+            .iter()
+            .any(|header| header.name.eq_ignore_ascii_case("accept-encoding"))
+        {
+            request = request.header("accept-encoding", "gzip,deflate,br");
+        }
+    }
+    let response = request.send().await?;
+
+    let status = response.status().as_u16();
+    let http_version = format!("{:?}", response.version());
+    let final_uri = response.uri().to_string();
+    let remote_addr = response.remote_addr();
+    let content_length = response.content_length();
+    let h2_server_preface = crate::passive::h2_from_wreq_response(&response);
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(key, value)| Header {
+            name: key.as_str().to_ascii_lowercase(),
+            value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
+        })
+        .collect::<Vec<_>>();
+    let stream = response
+        .bytes_stream()
+        .map_err(|error| io::Error::other(error.to_string()));
+    let reader = BufReader::new(StreamReader::new(stream));
+    let captured = capture_classified_response(
+        reader,
+        headers,
+        context.config.body_bytes,
+        content_length,
+        status,
+        None,
+    )
+    .await;
+
+    Ok(ReceivedResponse {
+        status,
+        http_version,
+        final_uri,
+        remote_addr,
+        h2_server_preface,
+        captured,
+    })
 }
 
 fn dns_for_host(

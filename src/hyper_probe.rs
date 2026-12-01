@@ -76,7 +76,8 @@ pub async fn probe_batch_hyper_rustls(
     transport: &TransportProfile,
     targets: &[String],
     config: &ProbeConfig,
-) -> Result<Vec<Observation>> {
+    mut emit: impl FnMut(Observation) -> Result<()>,
+) -> Result<()> {
     match transport.implementation.as_ref() {
         Some(TransportImplementation::HyperRustls {
             profile: HyperRustlsProfileKind::Reqwest01228CompatibleRustls02342,
@@ -111,15 +112,13 @@ pub async fn probe_batch_hyper_rustls(
         transport,
         config,
     };
-    let mut observations = Vec::with_capacity(targets.len());
-
     for (index, target) in targets.iter().enumerate() {
         if index > 0 && !config.delay.is_zero() {
             tokio::time::sleep(config.delay).await;
         }
-        observations.push(probe_one(&context, target).await);
+        emit(probe_one(&context, target).await)?;
     }
-    Ok(observations)
+    Ok(())
 }
 
 struct NativeProbeContext<'a> {

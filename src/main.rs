@@ -263,10 +263,11 @@ async fn run_probe(args: ProbeArgs) -> Result<()> {
         vantage: args.vantage,
         routing_context_collector: args.routing_context.then(RoutingContextCollector::new),
     };
-    for observation in probe_batch(&profile, &transport, &args.urls, &config).await? {
-        println!("{}", serde_json::to_string(&observation)?);
-    }
-    Ok(())
+    probe_batch(&profile, &transport, &args.urls, &config, |observation| {
+        let mut writer = std::io::stdout().lock();
+        write_observation(&mut writer, &observation)
+    })
+    .await
 }
 
 fn positive_duration(seconds: f64, option: &str) -> Result<Duration> {
@@ -407,13 +408,19 @@ async fn run_matrix(args: MatrixArgs) -> Result<()> {
             if transport_index > 0 || profile_index > 0 {
                 tokio::time::sleep(Duration::from_millis(args.profile_delay_ms)).await;
             }
-            for observation in probe_batch(profile, transport, &targets, &config).await? {
-                serde_json::to_writer(&mut writer, &observation)?;
-                writer.write_all(b"\n")?;
-            }
-            writer.flush()?;
+            probe_batch(profile, transport, &targets, &config, |observation| {
+                write_observation(&mut writer, &observation)
+            })
+            .await?;
         }
     }
+    Ok(())
+}
+
+fn write_observation(writer: &mut impl Write, observation: &Observation) -> Result<()> {
+    serde_json::to_writer(&mut *writer, observation)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
     Ok(())
 }
 

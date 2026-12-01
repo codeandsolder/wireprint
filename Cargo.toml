@@ -12,7 +12,7 @@ resolver = "3"
 
 [features]
 default = ["active-probes"]
-active-probes = ["dep:async-compression", "dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:rustls", "dep:tokio-util", "dep:tower-service", "dep:quiche", "dep:futures-util", "dep:hickory-resolver", "dep:tokio", "wreq/gzip", "wreq/brotli", "wreq/deflate", "wreq/stream"]
+active-probes = ["dep:async-compression", "dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:rustls", "dep:tokio-util", "dep:tower-service", "dep:quiche", "dep:futures-util", "dep:hickory-resolver", "dep:tokio", "wreq/stream"]
 
 [[bin]]
 name = "wireprint"
