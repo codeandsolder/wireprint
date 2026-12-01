@@ -102,8 +102,8 @@ pub fn classify_observation(
         // Do not implicitly persist potentially sensitive response text.
     }
     let evidence = EndpointEvidence::from(&*observation);
-    observation.provider_signals = evidence.provider_signals.clone();
     observation.endpoint_assessment = Some(assess_endpoint(&evidence));
+    observation.provider_signals = evidence.provider_signals;
     Ok(())
 }
 
