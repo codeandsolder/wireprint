@@ -225,7 +225,7 @@ pub fn audit_routing_samples(
             .iter()
             .filter_map(|context| {
                 let asn = context.asn.filter(|asn| *asn != 0)?;
-                let prefix = context.validated_prefix(address)?;
+                let prefix = context.validated_prefix(address).ok()?;
                 Some((asn, prefix, context.as_name.as_deref()))
             })
             .peekable();
