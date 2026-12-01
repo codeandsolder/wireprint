@@ -55,6 +55,7 @@ wireprint-transport = { path = "crates/wireprint-transport", version = "0.1.0" }
 pretty_assertions = "1"
 
 [patch.crates-io]
+compression-codecs = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/compression-backend" }
 wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "4848675b1c02e838ca40b6a4d5fbd07990805587" }
 
 zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast.git", rev = "1ec3a5612ee28803a7756fa52bd013389507a2db" }

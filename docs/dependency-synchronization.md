@@ -12,3 +12,13 @@ To upgrade:
 4. Run a real HTTPS TLS 1.3 observation and an HTTP/3 observation to confirm the handshake and ordered QUIC transport-parameter capture, then merge the Wireprint PR.
 
 The explicit Git pins are part of the observed wire fingerprint. Do not silently advance them in a lockfile refresh or introduce a second native TLS provider. Changing a profile intentionally requires fingerprint-differential tests rather than assuming source/API compatibility is enough.
+
+## Compression backend
+
+HTTP content decoding and Wreq's TLS certificate compressor both select
+flate2's zlib-rs backend with runtime detection. The workspace patch points to
+the protected generated/compression-backend branch; Cargo.lock pins its reviewed
+publication. The Wreq utility remains on its coordinated immutable tag. CI
+checks the selected source identities and features and rejects miniz_oxide in
+the resolved graph. Do not remove the compression-codecs override or update the
+Wreq utility independently of its Wreq/provider pin.

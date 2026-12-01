@@ -49,6 +49,21 @@ jobs:
             and ([.packages[] | select(.name == "http2" or .name == "netty") | .source] | unique | length == 1)
 
         ' >/dev/null
+        # Both HTTP decoding and TLS certificate compression must select the
+        # reviewed zlib-rs backend without a second Rust DEFLATE implementation.
+        cargo metadata --locked --format-version 1 | jq -e '
+          . as $graph
+          | all(.packages[]; .name != "miniz_oxide")
+            and ([.packages[] | select(.name == "compression-codecs" and (.source | startswith("git+https://github.com/codeandsolder/cargo-patches.git?branch=generated/compression-backend#")))] | length == 1)
+            and ([.packages[] | select(.name == "zlib-rs" and (.source | startswith("git+https://github.com/codeandsolder/zlib-rs-fast.git?rev=")))] | length == 1)
+            and ([.packages[] | select(.name == "flate2") | .id] as $flate
+                 | ($flate | length == 1)
+                   and any($graph.resolve.nodes[]; .id == $flate[0]
+                     and (.features | index("zlib-rs") != null)
+                     and (.features | index("runtime_detection") != null)
+                     and (.features | index("miniz_oxide") == null)
+                     and (.features | index("rust_backend") == null)))
+        ' >/dev/null
         # Embedded diagnostics must not compile comparative TLS backends or active QUIC probes.
         cargo metadata --locked --no-default-features --format-version 1 | jq -e '
           all(.packages[]; (.name | test("^(rustls|hyper-rustls|openssl|openssl-sys|native-tls|aws-lc-rs|aws-lc-sys|quiche)$")) | not)
