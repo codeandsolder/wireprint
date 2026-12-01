@@ -10,7 +10,7 @@ use anyhow::{Result, bail};
 use bytes::Bytes;
 use futures_util::TryStreamExt;
 use http_body_util::{BodyExt, Empty};
-use hyper::{Request, StatusCode, header};
+use hyper::{Request, header};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::{
     client::legacy::{
@@ -28,6 +28,7 @@ use tower_service::Service;
 use url::Url;
 
 use crate::address_family::AddressFamily;
+use crate::http_redirect::{REQUEST_TIMEOUT, follow_http_redirects, request_headers};
 use crate::model::{Header, Observation, RequestProfile};
 use crate::probe::ProbeConfig;
 use crate::probe_common::{
@@ -69,8 +70,6 @@ impl Service<Name> for FamilyGaiResolver {
 }
 
 type NativeClient = Client<HttpsConnector<HttpConnector<FamilyGaiResolver>>, Empty<Bytes>>;
-const MAX_REDIRECTS: usize = 10;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub async fn probe_batch_hyper_rustls(
     profile: &RequestProfile,
@@ -130,119 +129,52 @@ struct NativeProbeContext<'a> {
 }
 
 async fn probe_one(context: &NativeProbeContext<'_>, target: &str) -> Observation {
-    let client = context.client;
-    let profile = context.profile;
     let started = Instant::now();
     let observed_unix_ms = unix_ms();
     let deadline = tokio::time::Instant::from_std(started) + REQUEST_TIMEOUT;
-    let mut current = match Url::parse(target) {
-        Ok(url) => url,
-        Err(error) => {
-            return error_observation(
-                context,
-                target,
-                observed_unix_ms,
-                started,
-                error.to_string(),
-            );
-        }
-    };
-
-    let mut redirects = 0usize;
-    let mut allow_sensitive_headers = true;
-    let response = loop {
-        let mut request = Request::builder().method("GET").uri(current.as_str());
-        for field in &profile.headers {
-            if allow_sensitive_headers || !is_sensitive_redirect_header(&field.name) {
+    let mut redirect_chain = Vec::new();
+    let response = follow_http_redirects(
+        target,
+        context.config.max_redirects,
+        deadline,
+        &mut redirect_chain,
+        async |url, allow_origin_bound| {
+            let mut request = Request::builder().method("GET").uri(url.as_str());
+            for field in request_headers(context.profile, allow_origin_bound) {
                 request = request.header(field.name.as_str(), field.value.as_str());
             }
+            Ok(context
+                .client
+                .request(request.body(Empty::<Bytes>::new())?)
+                .await?)
+        },
+        |response: &hyper::Response<hyper::body::Incoming>| {
+            (response.status().as_u16(), response.headers())
+        },
+    )
+    .await;
+    let mut observation = match response {
+        Ok((response, current)) => {
+            finalize_response(
+                response,
+                context,
+                target,
+                current,
+                observed_unix_ms,
+                started,
+            )
+            .await
         }
-        let request = match request.body(Empty::<Bytes>::new()) {
-            Ok(request) => request,
-            Err(error) => {
-                return error_observation(
-                    context,
-                    target,
-                    observed_unix_ms,
-                    started,
-                    error.to_string(),
-                );
-            }
-        };
-
-        let response = match tokio::time::timeout_at(deadline, client.request(request)).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(error)) => {
-                return error_observation(
-                    context,
-                    target,
-                    observed_unix_ms,
-                    started,
-                    error.to_string(),
-                );
-            }
-            Err(_) => {
-                return error_observation(
-                    context,
-                    target,
-                    observed_unix_ms,
-                    started,
-                    "request timed out after 20 seconds".into(),
-                );
-            }
-        };
-
-        if !is_redirect(response.status()) || redirects >= MAX_REDIRECTS {
-            break response;
-        }
-        let Some(location) = response.headers().get(header::LOCATION) else {
-            break response;
-        };
-        let Ok(location) = location.to_str() else {
-            break response;
-        };
-        let Ok(next) = current.join(location) else {
-            break response;
-        };
-        if !same_origin(&current, &next) {
-            allow_sensitive_headers = false;
-        }
-        current = next;
-        redirects += 1;
+        Err(error) => error_observation(
+            context,
+            target,
+            observed_unix_ms,
+            started,
+            format!("{error:#}"),
+        ),
     };
-
-    finalize_response(
-        response,
-        context,
-        target,
-        current,
-        observed_unix_ms,
-        started,
-    )
-    .await
-}
-
-fn is_redirect(status: StatusCode) -> bool {
-    matches!(
-        status,
-        StatusCode::MOVED_PERMANENTLY
-            | StatusCode::FOUND
-            | StatusCode::SEE_OTHER
-            | StatusCode::TEMPORARY_REDIRECT
-            | StatusCode::PERMANENT_REDIRECT
-    )
-}
-
-const fn is_sensitive_redirect_header(name: &str) -> bool {
-    name.eq_ignore_ascii_case("authorization")
-        || name.eq_ignore_ascii_case("cookie")
-        || name.eq_ignore_ascii_case("proxy-authorization")
-}
-
-fn same_origin(left: &Url, right: &Url) -> bool {
-    left.scheme() == right.scheme()
-        && left.host_str() == right.host_str()
-        && left.port_or_known_default() == right.port_or_known_default()
+    observation.redirect_chain = redirect_chain;
+    observation
 }
 
 async fn finalize_response(
@@ -318,6 +250,7 @@ async fn finalize_response(
         http_version: Some(http_version),
         transport_protocol: None,
         final_uri: Some(final_url.to_string()),
+        redirect_chain: Vec::new(),
         remote,
         selected_endpoint,
         dns: None,
@@ -341,7 +274,12 @@ async fn finalize_response(
         error: captured.error,
     };
     if let Some(collector) = routing_context_collector {
-        enrich_routing_context(&mut observation, collector, None).await;
+        enrich_routing_context(
+            &mut observation,
+            collector,
+            Some(tokio::time::Instant::from_std(started) + REQUEST_TIMEOUT),
+        )
+        .await;
     }
     finalize_observation(observation)
 }
@@ -374,6 +312,7 @@ fn error_observation(
         http_version: None,
         transport_protocol: None,
         final_uri: None,
+        redirect_chain: Vec::new(),
         remote: None,
         selected_endpoint: None,
         dns: None,
@@ -400,9 +339,6 @@ fn error_observation(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_sensitive_redirect_header, same_origin};
-    use url::Url;
-
     #[tokio::test]
     async fn native_resolver_does_not_fallback_across_families() {
         use std::str::FromStr;
@@ -426,38 +362,5 @@ mod tests {
         let ipv6_name = Name::from_str("::1").expect("valid literal");
         let v6 = ipv6.call(ipv6_name).await.expect("IPv6");
         assert!(v6.into_iter().all(|ip| ip.is_ipv6()));
-    }
-
-    #[test]
-    fn sensitive_headers_are_not_forwarded_cross_origin() {
-        assert!(is_sensitive_redirect_header("Authorization"));
-        assert!(is_sensitive_redirect_header("cookie"));
-        assert!(is_sensitive_redirect_header("PROXY-AUTHORIZATION"));
-        assert!(!is_sensitive_redirect_header("user-agent"));
-    }
-
-    #[test]
-    fn redirect_origin_comparison_includes_scheme_host_and_effective_port() {
-        let base = Url::parse("https://example.test/a").unwrap();
-        assert!(same_origin(
-            &base,
-            &Url::parse("https://example.test/b").unwrap()
-        ));
-        assert!(same_origin(
-            &base,
-            &Url::parse("https://example.test:443/b").unwrap()
-        ));
-        assert!(!same_origin(
-            &base,
-            &Url::parse("http://example.test/b").unwrap()
-        ));
-        assert!(!same_origin(
-            &base,
-            &Url::parse("https://other.test/b").unwrap()
-        ));
-        assert!(!same_origin(
-            &base,
-            &Url::parse("https://example.test:8443/b").unwrap()
-        ));
     }
 }

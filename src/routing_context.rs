@@ -440,6 +440,7 @@ mod tests {
             http_version: None,
             transport_protocol: None,
             final_uri: None,
+            redirect_chain: Vec::new(),
             remote: None,
             selected_endpoint: None,
             dns: None,

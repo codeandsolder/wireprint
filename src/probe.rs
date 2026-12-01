@@ -12,8 +12,10 @@ use crate::dns::{
     selected_endpoint,
 };
 use crate::h2::provider_signals as h2_provider_signals;
+use crate::http_redirect::{REQUEST_TIMEOUT, follow_http_redirects, request_headers};
 use crate::model::{
-    DnsProvenance, Header, Observation, PathElement, RequestProfile, lookup_host_from_url,
+    DnsProvenance, Header, Observation, PathElement, RedirectHop, RequestProfile,
+    lookup_host_from_url,
 };
 use crate::probe_common::{
     capture_classified_response, emit_probe_batch, family_bind_address, finalize_observation,
@@ -29,6 +31,8 @@ use crate::transport::{TransportImplementation, TransportProfile};
 pub struct ProbeConfig {
     pub body_bytes: usize,
     pub delay: Duration,
+    /// Number of redirects to follow; zero observes the requested response directly.
+    pub max_redirects: usize,
     pub address_family: AddressFamily,
     pub vantage: Option<String>,
     pub routing_context_collector: Option<RoutingContextCollector>,
@@ -39,6 +43,7 @@ impl Default for ProbeConfig {
         Self {
             body_bytes: 64 * 1024,
             delay: Duration::from_millis(250),
+            max_redirects: 0,
             address_family: AddressFamily::Auto,
             vantage: None,
             routing_context_collector: None,
@@ -72,7 +77,7 @@ pub async fn probe_batch(
     let routing_resolver = RoutingDnsSnapshotter::new();
     let builder = wreq::Client::builder()
         .tls_info(true)
-        .timeout(Duration::from_secs(20))
+        .timeout(REQUEST_TIMEOUT)
         .connect_timeout(Duration::from_secs(8))
         .dns_resolver(connection_resolver.clone())
         .local_address(family_bind_address(config.address_family));
@@ -83,6 +88,7 @@ pub async fn probe_batch(
         .no_brotli()
         .no_deflate()
         .no_zstd()
+        .redirect(wreq::redirect::Policy::none())
         .build()?;
     let context = WreqProbeContext {
         client: &client,
@@ -123,17 +129,19 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
     let routing_context_collector = context.config.routing_context_collector.as_ref();
     let started = Instant::now();
     let observed_unix_ms = unix_ms();
+    let deadline = tokio::time::Instant::from_std(started) + REQUEST_TIMEOUT;
+    let mut redirect_chain = Vec::new();
     let resolver_cursor = connection_resolver.cursor();
     let target_host = lookup_host_from_url(target);
 
     let routing_future = async {
         match target_host.as_deref() {
-            Some(host) => Some(routing_resolver.capture(host, None).await),
+            Some(host) => Some(routing_resolver.capture(host, Some(deadline)).await),
             None => None,
         }
     };
 
-    let request_future = send_request(context, target);
+    let request_future = send_request(context, target, deadline, &mut redirect_chain);
     let (response, target_routing) = tokio::join!(request_future, routing_future);
     let response = match response {
         Ok(response) => response,
@@ -163,6 +171,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
                 http_version: None,
                 transport_protocol: None,
                 final_uri: None,
+                redirect_chain,
                 remote: None,
                 selected_endpoint: None,
                 dns,
@@ -183,7 +192,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
                 body_prefix: None,
                 body_truncated: None,
                 outcome: None,
-                error: Some(error.to_string()),
+                error: Some(format!("{error:#}")),
             };
             return finalize_observation(observation);
         }
@@ -206,7 +215,9 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         (Some(target_host), Some(final_host), Some(snapshot)) if target_host == final_host => {
             Some(snapshot)
         }
-        (_, Some(final_host), _) => Some(routing_resolver.capture(final_host, None).await),
+        (_, Some(final_host), _) => {
+            Some(routing_resolver.capture(final_host, Some(deadline)).await)
+        }
         _ => None,
     };
     let dns = final_host
@@ -239,6 +250,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         http_version: Some(http_version),
         transport_protocol: None,
         final_uri: Some(final_uri),
+        redirect_chain,
         remote,
         selected_endpoint,
         dns,
@@ -262,7 +274,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         error: captured.error,
     };
     if let Some(collector) = routing_context_collector {
-        enrich_routing_context(&mut observation, collector, None).await;
+        enrich_routing_context(&mut observation, collector, Some(deadline)).await;
     }
     finalize_observation(observation)
 }
@@ -279,40 +291,52 @@ struct ReceivedResponse {
 async fn send_request(
     context: &WreqProbeContext<'_>,
     target: &str,
-) -> Result<ReceivedResponse, wreq::Error> {
+    deadline: tokio::time::Instant,
+    redirect_chain: &mut Vec<RedirectHop>,
+) -> Result<ReceivedResponse> {
     let profile = context.profile;
     let transport = context.transport;
-    let client = context.client;
-    let mut request = client.get(target);
     let auto_encoding = matches!(
         transport.implementation,
         Some(TransportImplementation::Builtin { .. })
     );
-    let range = profile
-        .headers
-        .iter()
-        .any(|header| header.name.eq_ignore_ascii_case("range"));
-    for header in &profile.headers {
-        if !(auto_encoding && range && header.name.eq_ignore_ascii_case("accept-encoding")) {
-            request = request.header(header.name.as_str(), header.value.as_str());
-        }
-    }
-    if auto_encoding {
-        if range {
-            request = request.header("accept-encoding", "identity");
-        } else if !profile
-            .headers
-            .iter()
-            .any(|header| header.name.eq_ignore_ascii_case("accept-encoding"))
-        {
-            request = request.header("accept-encoding", "gzip,deflate,br");
-        }
-    }
-    let response = request.send().await?;
+    let (response, final_url) = follow_http_redirects(
+        target,
+        context.config.max_redirects,
+        deadline,
+        redirect_chain,
+        async |url, allow_origin_bound| {
+            let mut request = context.client.get(url.as_str());
+            let range = profile
+                .headers
+                .iter()
+                .any(|header| header.name.eq_ignore_ascii_case("range"));
+            for header in request_headers(profile, allow_origin_bound) {
+                if !(auto_encoding && range && header.name.eq_ignore_ascii_case("accept-encoding"))
+                {
+                    request = request.header(header.name.as_str(), header.value.as_str());
+                }
+            }
+            if auto_encoding {
+                if range {
+                    request = request.header("accept-encoding", "identity");
+                } else if !profile
+                    .headers
+                    .iter()
+                    .any(|header| header.name.eq_ignore_ascii_case("accept-encoding"))
+                {
+                    request = request.header("accept-encoding", "gzip,deflate,br");
+                }
+            }
+            Ok(request.send().await?)
+        },
+        |response: &wreq::Response| (response.status().as_u16(), response.headers()),
+    )
+    .await?;
 
     let status = response.status().as_u16();
     let http_version = format!("{:?}", response.version());
-    let final_uri = response.uri().to_string();
+    let final_uri = final_url.to_string();
     let remote_addr = response.remote_addr();
     let content_length = response.content_length();
     let h2_server_preface = crate::passive::h2_from_wreq_response(&response);
@@ -334,7 +358,7 @@ async fn send_request(
         context.config.body_bytes,
         content_length,
         status,
-        None,
+        Some(deadline),
     )
     .await;
 

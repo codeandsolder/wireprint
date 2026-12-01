@@ -378,6 +378,15 @@ impl DnsProvenance {
     }
 }
 
+/// A redirect response that caused the probe to attempt another GET.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RedirectHop {
+    pub from: String,
+    pub status: u16,
+    pub to: String,
+    pub cross_origin: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Observation {
     pub target: String,
@@ -407,6 +416,8 @@ pub struct Observation {
     pub transport_protocol: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub final_uri: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_chain: Vec<RedirectHop>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -86,6 +86,7 @@ pub async fn probe_tls(target: &str, config: &TlsProbeConfig) -> Result<Observat
         http_version: None,
         transport_protocol: Some("TLS/1.3".into()),
         final_uri: Some(target.to_owned()),
+        redirect_chain: Vec::new(),
         remote: Some(result.actual_peer.ip().to_string()),
         selected_endpoint: Some(selected_peer.ip().to_string()),
         dns: Some(dns),

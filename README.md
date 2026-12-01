@@ -59,7 +59,7 @@ wireprint probe \
   https://example.com/
 ```
 
-Observations are emitted as JSONL. Add `--vantage NAME` when the collection point has a stable label; every row also records an observation timestamp, actual peer, HTTP version, declared ordered request-profile headers, response headers, bounded raw body prefix, semantic outcome and body-prefix hash.
+HTTP probes and matrices observe the requested URL without following redirects by default, independently of transport. Set `--max-redirects N` to follow up to N valid HTTP(S) redirects within one request deadline. Followed hops are recorded in `redirect_chain`; origin-bound headers (including Host, authorization and cookies) are removed permanently after an origin change. The declared profile remains unchanged. Observations are emitted as JSONL. Add `--vantage NAME` when the collection point has a stable label; every row also records an observation timestamp, actual peer, HTTP version, declared ordered request-profile headers, response headers, bounded raw body prefix, semantic outcome and body-prefix hash.
 
 ## Observe HTTP/3 / QUIC
 
