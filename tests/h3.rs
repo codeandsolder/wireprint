@@ -45,6 +45,19 @@ fn raw_transport_parser_preserves_order_and_exact_bytes() {
 }
 
 #[test]
+fn malformed_duplicate_wire_fields_are_rejected() {
+    for id in [1, 27, 0xff04_de1b] {
+        let mut raw = tp_varint(id, 1);
+        raw.extend(tp_varint(id, 2));
+        assert!(parse_quic_transport_parameter_wire(&raw).is_err());
+    }
+    for id in [1, 0x21] {
+        let settings = vec![H3Setting { id, value: 1 }, H3Setting { id, value: 2 }];
+        assert!(classify_h3_quic(1, "h3", settings, &[]).is_err());
+    }
+}
+
+#[test]
 fn parser_accepts_all_quic_varint_widths() {
     let mut raw = Vec::new();
     for (id, value) in [

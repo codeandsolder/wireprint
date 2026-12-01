@@ -30,7 +30,9 @@ use url::Url;
 use crate::address_family::AddressFamily;
 use crate::model::{Header, Observation, RequestProfile};
 use crate::probe::ProbeConfig;
-use crate::probe_common::{capture_classified_response, finalize_observation, unix_ms};
+use crate::probe_common::{
+    capture_classified_response, family_bind_address, finalize_observation, unix_ms,
+};
 use crate::routing_context::enrich_observation as enrich_routing_context;
 use crate::transport::{HyperRustlsProfileKind, TransportImplementation, TransportProfile};
 
@@ -67,6 +69,7 @@ impl Service<Name> for FamilyGaiResolver {
 
 type NativeClient = Client<HttpsConnector<HttpConnector<FamilyGaiResolver>>, Empty<Bytes>>;
 const MAX_REDIRECTS: usize = 10;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub async fn probe_batch_hyper_rustls(
     profile: &RequestProfile,
@@ -93,6 +96,8 @@ pub async fn probe_batch_hyper_rustls(
         family: config.address_family,
     });
     http.enforce_http(false);
+    http.set_local_address(family_bind_address(config.address_family));
+    http.set_connect_timeout(Some(Duration::from_secs(8)));
     let https = HttpsConnectorBuilder::new()
         .with_provider_and_webpki_roots(Arc::new(rustls::crypto::ring::default_provider()))?
         .https_or_http()
@@ -129,6 +134,7 @@ async fn probe_one(context: &NativeProbeContext<'_>, target: &str) -> Observatio
     let profile = context.profile;
     let started = Instant::now();
     let observed_unix_ms = unix_ms();
+    let deadline = tokio::time::Instant::from_std(started) + REQUEST_TIMEOUT;
     let mut current = match Url::parse(target) {
         Ok(url) => url,
         Err(error) => {
@@ -164,28 +170,27 @@ async fn probe_one(context: &NativeProbeContext<'_>, target: &str) -> Observatio
             }
         };
 
-        let response =
-            match tokio::time::timeout(Duration::from_secs(20), client.request(request)).await {
-                Ok(Ok(response)) => response,
-                Ok(Err(error)) => {
-                    return error_observation(
-                        context,
-                        target,
-                        observed_unix_ms,
-                        started,
-                        error.to_string(),
-                    );
-                }
-                Err(_) => {
-                    return error_observation(
-                        context,
-                        target,
-                        observed_unix_ms,
-                        started,
-                        "request timed out after 20 seconds".into(),
-                    );
-                }
-            };
+        let response = match tokio::time::timeout_at(deadline, client.request(request)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                return error_observation(
+                    context,
+                    target,
+                    observed_unix_ms,
+                    started,
+                    error.to_string(),
+                );
+            }
+            Err(_) => {
+                return error_observation(
+                    context,
+                    target,
+                    observed_unix_ms,
+                    started,
+                    "request timed out after 20 seconds".into(),
+                );
+            }
+        };
 
         if !is_redirect(response.status()) || redirects >= MAX_REDIRECTS {
             break response;
@@ -280,8 +285,15 @@ async fn finalize_response(
         .into_data_stream()
         .map_err(|error| io::Error::other(error.to_string()));
     let reader = BufReader::new(StreamReader::new(stream));
-    let captured =
-        capture_classified_response(reader, headers, body_bytes, content_length, status).await;
+    let captured = capture_classified_response(
+        reader,
+        headers,
+        body_bytes,
+        content_length,
+        status,
+        Some(tokio::time::Instant::from_std(started) + REQUEST_TIMEOUT),
+    )
+    .await;
 
     let mut observation = Observation {
         target: target.into(),

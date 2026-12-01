@@ -292,15 +292,15 @@ impl DnsProvenance {
             .iter()
             .filter(|answer| answer.error.is_none())
             .flat_map(|answer| &answer.ips)
-            .filter_map(|text| text.parse::<IpAddr>().ok())
-            .collect::<Vec<_>>();
-        if observed.is_empty() {
-            RoutingSnapshotBinding::Unverified
-        } else if observed.contains(&peer) {
-            RoutingSnapshotBinding::Matched
-        } else {
-            RoutingSnapshotBinding::Divergent
+            .filter_map(|text| text.parse::<IpAddr>().ok());
+        let mut binding = RoutingSnapshotBinding::Unverified;
+        for ip in observed {
+            if ip == peer {
+                return RoutingSnapshotBinding::Matched;
+            }
+            binding = RoutingSnapshotBinding::Divergent;
         }
+        binding
     }
 
     /// Only address-owner-linked alias evidence can vote for termination.
@@ -323,12 +323,6 @@ impl DnsProvenance {
                 if !evidence.contains(&token) {
                     evidence.push(token);
                 }
-            }
-            if answer
-                .linked_ips
-                .iter()
-                .any(|text| text.parse::<IpAddr>().ok() == Some(peer))
-            {
                 for name in &answer.cname_chain {
                     let token = format!("cname:{name}");
                     if !evidence.contains(&token) {

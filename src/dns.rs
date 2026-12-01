@@ -328,7 +328,12 @@ pub(crate) fn selected_endpoint(
 }
 
 pub(crate) fn host_from_url(value: &str) -> Option<String> {
-    Url::parse(value).ok()?.host_str().map(normalize_dns_name)
+    let url = Url::parse(value).ok()?;
+    Some(match url.host()? {
+        url::Host::Domain(host) => normalize_dns_name(host),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    })
 }
 
 fn normalize_dns_name(value: &str) -> String {
@@ -338,6 +343,23 @@ fn normalize_dns_name(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uri_host_is_canonical_for_dns_and_ip_literals() {
+        assert_eq!(
+            host_from_url("https://[2001:0db8::1]:8443/path").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            host_from_url("https://192.0.2.1/").as_deref(),
+            Some("192.0.2.1")
+        );
+        assert_eq!(
+            host_from_url("https://EXAMPLE.test./").as_deref(),
+            Some("example.test")
+        );
+        assert!(host_from_url("file:///tmp/test").is_none());
+    }
 
     #[tokio::test]
     async fn connection_resolver_filters_real_gai_addresses_before_recording() {

@@ -3,7 +3,8 @@
 //! Transport implementations retain their own request, wire and peer evidence.
 
 use std::collections::HashSet;
-use std::net::{IpAddr, SocketAddr};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,6 +12,7 @@ use anyhow::Result;
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt};
 use tokio::net::ToSocketAddrs;
+use tokio::time::Instant;
 
 use crate::address_family::AddressFamily;
 use crate::cf_ray::detect_cf_ray_provenance;
@@ -27,13 +29,22 @@ pub fn unix_ms() -> u128 {
         .as_millis()
 }
 
+// Connectors can bypass their DNS resolver for literal addresses. Enforce
+// the same family policy at the socket connector as well.
+pub const fn family_bind_address(family: AddressFamily) -> Option<IpAddr> {
+    match family {
+        AddressFamily::Auto => None,
+        AddressFamily::Ipv4 => Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+        AddressFamily::Ipv6 => Some(IpAddr::V6(Ipv6Addr::UNSPECIFIED)),
+    }
+}
+
 pub fn unique_ips(ips: impl IntoIterator<Item = IpAddr>) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for ip in ips {
-        let text = ip.to_string();
-        if seen.insert(text.clone()) {
-            out.push(text);
+        if seen.insert(ip) {
+            out.push(ip.to_string());
         }
     }
     out
@@ -67,6 +78,7 @@ pub async fn capture_body<R: AsyncBufRead + Send + 'static>(
     headers: &mut Vec<Header>,
     limit: usize,
     content_length: Option<u64>,
+    deadline: Option<Instant>,
 ) -> CapturedBody {
     let encoding = headers
         .iter()
@@ -90,11 +102,25 @@ pub async fn capture_body<R: AsyncBufRead + Send + 'static>(
     let mut error = None;
     let mut truncated = !decoded && content_length.is_some_and(|length| length > limit as u64);
     let mut chunk = [0_u8; 8192];
-    while body.len() <= limit {
-        match reader.read(&mut chunk).await {
+    loop {
+        let read_limit = (limit - body.len()).saturating_add(1).min(chunk.len());
+        let read = reader.read(&mut chunk[..read_limit]);
+        let result = if let Some(deadline) = deadline {
+            tokio::time::timeout_at(deadline, read)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "response body deadline exceeded",
+                    ))
+                })
+        } else {
+            read.await
+        };
+        match result {
             Ok(0) => break,
             Ok(read) => {
-                let remaining = limit.saturating_sub(body.len());
+                let remaining = limit - body.len();
                 if read > remaining {
                     body.extend_from_slice(&chunk[..remaining]);
                     truncated = true;
@@ -133,8 +159,9 @@ pub async fn capture_classified_response<R: AsyncBufRead + Send + 'static>(
     limit: usize,
     content_length: Option<u64>,
     status: u16,
+    deadline: Option<Instant>,
 ) -> ClassifiedResponse {
-    let captured = capture_body(reader, &mut headers, limit, content_length).await;
+    let captured = capture_body(reader, &mut headers, limit, content_length, deadline).await;
     ClassifiedResponse {
         outcome: classify_response(status, &headers, &captured.body),
         path_elements: detect_path_elements_with_body(&headers, &captured.body),
@@ -172,6 +199,7 @@ mod tests {
                 &mut headers,
                 limit,
                 None,
+                None,
             )
             .await;
             assert_eq!(captured.body, expected);
@@ -197,12 +225,35 @@ mod tests {
             &mut headers,
             16,
             Some(25),
+            None,
         )
         .await;
         assert_eq!(captured.body, b"hello");
         assert_eq!(captured.error, None);
         assert!(!captured.truncated);
         assert_eq!(headers, vec![header("Content-Type", "text/plain")]);
+    }
+
+    #[tokio::test]
+    async fn deadline_retains_prefix_when_body_stalls() -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let (reader, mut writer) = tokio::io::duplex(16);
+        writer.write_all(b"prefix").await?;
+        let captured = capture_body(
+            BufReader::new(reader),
+            &mut Vec::new(),
+            64,
+            None,
+            Some(Instant::now() + std::time::Duration::from_millis(100)),
+        )
+        .await;
+        assert_eq!(captured.body, b"prefix");
+        assert_eq!(
+            captured.error.as_deref(),
+            Some("response body deadline exceeded")
+        );
+        assert!(!captured.truncated);
+        Ok(())
     }
 
     #[test]

@@ -7,7 +7,7 @@ use btls::ssl::{SslConnector, SslMethod, SslVersion};
 use url::Url;
 
 use crate::address_family::AddressFamily;
-use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
+use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter, host_from_url};
 use crate::fusion::assess_endpoint;
 use crate::model::{DnsProvenance, EndpointEvidence, Observation};
 use crate::probe_common::{resolve_candidates, unique_ips, unix_ms};
@@ -56,10 +56,7 @@ pub async fn probe_tls(target: &str, config: &TlsProbeConfig) -> Result<Observat
     if url.scheme() != "https" {
         bail!("TLS target must use https: {target}");
     }
-    let host = url
-        .host_str()
-        .context("TLS target has no hostname")?
-        .to_ascii_lowercase();
+    let host = host_from_url(target).context("TLS target has no hostname")?;
     let port = url.port_or_known_default().unwrap_or(443);
 
     let resolution_unix_ms = unix_ms();
@@ -182,10 +179,15 @@ fn observe_tls(config: BlockingTlsConfig) -> Result<BlockingTlsResult> {
 
     // TLS 1.3 NewSessionTicket messages are post-handshake. A read gives
     // BoringSSL a bounded opportunity to consume them; no HTTP request is sent.
-    let deadline = Instant::now() + config.post_handshake_window;
+    let deadline = Instant::now()
+        .checked_add(config.post_handshake_window)
+        .context("post-handshake window exceeds monotonic clock range")?;
     let mut byte = [0u8; 1];
     while Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
         tls.get_ref().set_read_timeout(Some(remaining))?;
         match tls.read(&mut byte) {
             Ok(0) => break,

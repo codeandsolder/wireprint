@@ -13,7 +13,9 @@ use crate::dns::{
 };
 use crate::h2::provider_signals as h2_provider_signals;
 use crate::model::{DnsProvenance, Header, Observation, PathElement, RequestProfile};
-use crate::probe_common::{capture_classified_response, finalize_observation, unix_ms};
+use crate::probe_common::{
+    capture_classified_response, family_bind_address, finalize_observation, unix_ms,
+};
 use crate::routing::detect_routing_snapshot_elements;
 use crate::routing_context::{
     RoutingContextCollector, enrich_observation as enrich_routing_context,
@@ -65,7 +67,8 @@ pub async fn probe_batch(
         .tls_info(true)
         .timeout(Duration::from_secs(20))
         .connect_timeout(Duration::from_secs(8))
-        .dns_resolver(connection_resolver.clone());
+        .dns_resolver(connection_resolver.clone())
+        .local_address(family_bind_address(config.address_family));
     let client = transport.configure(builder)?.build()?;
     let context = WreqProbeContext {
         client: &client,
@@ -221,7 +224,8 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         .map_err(|error| io::Error::other(error.to_string()));
     let reader = BufReader::new(StreamReader::new(stream));
     let captured =
-        capture_classified_response(reader, headers, body_bytes, content_length, status).await;
+        capture_classified_response(reader, headers, body_bytes, content_length, status, None)
+            .await;
 
     let mut observation = Observation {
         target: target.into(),

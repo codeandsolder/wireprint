@@ -163,8 +163,12 @@ fn catalog() -> Result<&'static Catalog> {
 pub fn parse_quic_transport_parameter_wire(data: &[u8]) -> Result<Vec<QuicTransportParameterWire>> {
     let mut offset = 0usize;
     let mut parameters = Vec::new();
+    let mut seen = BTreeSet::new();
     while offset < data.len() {
         let id = pull_varint(data, &mut offset).context("transport parameter id")?;
+        if !seen.insert(id) {
+            bail!("duplicate QUIC transport parameter {id}");
+        }
         let length = pull_varint(data, &mut offset).context("transport parameter length")?;
         let length_usize =
             usize::try_from(length).context("transport parameter length overflow")?;
@@ -196,6 +200,12 @@ pub fn classify_h3_quic(
     raw_transport_parameters: &[u8],
 ) -> Result<H3ServerFingerprint> {
     let alpn = alpn.into();
+    let mut seen = BTreeSet::new();
+    for setting in &settings {
+        if !seen.insert(setting.id) {
+            bail!("duplicate HTTP/3 setting {}", setting.id);
+        }
+    }
     let wire = parse_quic_transport_parameter_wire(raw_transport_parameters)?;
     let stable = stable_transport_parameters(&wire)?;
     let structure = transport_structure(&wire)?;

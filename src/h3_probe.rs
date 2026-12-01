@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::address_family::AddressFamily;
 use crate::cf_ray::detect_cf_ray_provenance;
-use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
+use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter, host_from_url};
 use crate::fusion::assess_endpoint;
 use crate::h3::{H3ServerFingerprint, H3Setting, classify_h3_quic, provider_signals};
 use crate::model::{DnsProvenance, EndpointEvidence, Header, Observation};
@@ -48,22 +48,21 @@ impl Default for H3ProbeConfig {
 ///
 /// Returns an error for invalid targets, DNS/connectivity failures, QUIC/H3 protocol errors, or probe timeout.
 pub async fn probe_h3(target: &str, config: &H3ProbeConfig) -> Result<Observation> {
+    tokio::time::timeout(config.timeout, probe_h3_inner(target, config))
+        .await
+        .with_context(|| format!("H3 probe timed out after {} ms", config.timeout.as_millis()))?
+}
+
+async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observation> {
     let observed_unix_ms = unix_ms();
     let started = Instant::now();
     let url = Url::parse(target).with_context(|| format!("parse H3 target {target}"))?;
     if url.scheme() != "https" {
         bail!("H3 target must use https: {target}");
     }
-    let host = url
-        .host_str()
-        .context("H3 target has no hostname")?
-        .to_ascii_lowercase();
+    let host = host_from_url(target).context("H3 target has no hostname")?;
     let port = url.port_or_known_default().unwrap_or(443);
-    let authority = if port == 443 {
-        host.clone()
-    } else {
-        format!("{host}:{port}")
-    };
+    let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
     let mut path = if url.path().is_empty() {
         "/".to_owned()
     } else {
@@ -99,6 +98,9 @@ pub async fn probe_h3(target: &str, config: &H3ProbeConfig) -> Result<Observatio
         SocketAddr::V6(_) => "[::]:0",
     };
     let socket = UdpSocket::bind(bind).await?;
+    // This observer deliberately does not migrate paths. A connected socket
+    // filters unrelated datagrams and provides the actual routed local address.
+    socket.connect(peer).await?;
     let local = socket.local_addr()?;
 
     let mut quic_config = quic_config()?;
@@ -111,7 +113,6 @@ pub async fn probe_h3(target: &str, config: &H3ProbeConfig) -> Result<Observatio
     let mut request_stream_id = None;
     let mut response_headers = None;
     let mut status = None;
-    let mut actual_peer = None;
     let mut incoming = vec![0u8; MAX_DATAGRAM_SIZE].into_boxed_slice();
     let mut outgoing = [0u8; MAX_SEND_DATAGRAM_SIZE];
 
@@ -203,7 +204,7 @@ pub async fn probe_h3(target: &str, config: &H3ProbeConfig) -> Result<Observatio
                 elapsed: started.elapsed(),
                 config,
                 selected_peer: peer,
-                actual_peer,
+                actual_peer: Some(peer),
                 dns,
                 routing_elements,
                 status,
@@ -219,10 +220,12 @@ pub async fn probe_h3(target: &str, config: &H3ProbeConfig) -> Result<Observatio
         }
 
         let timeout = conn.timeout().unwrap_or(Duration::from_millis(50));
-        match tokio::time::timeout(timeout, socket.recv_from(&mut incoming)).await {
-            Ok(Ok((len, from))) => {
-                actual_peer = Some(from);
-                let recv_info = quiche::RecvInfo { from, to: local };
+        match tokio::time::timeout(timeout, socket.recv(&mut incoming)).await {
+            Ok(Ok(len)) => {
+                let recv_info = quiche::RecvInfo {
+                    from: peer,
+                    to: local,
+                };
                 match conn.recv(&mut incoming[..len], recv_info) {
                     Ok(_) | Err(quiche::Error::Done) => {}
                     Err(error) => return Err(error).context("process QUIC datagram"),
@@ -341,7 +344,10 @@ async fn flush_quic(
     loop {
         match conn.send(outgoing) {
             Ok((written, info)) => {
-                let sent = socket.send_to(&outgoing[..written], info.to).await?;
+                if info.to != socket.peer_addr()? {
+                    bail!("QUIC attempted to send outside the selected peer");
+                }
+                let sent = socket.send(&outgoing[..written]).await?;
                 if sent != written {
                     bail!("short QUIC datagram write: sent {sent} of {written} bytes");
                 }
