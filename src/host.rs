@@ -358,8 +358,7 @@ fn collect_route_groups<'a>(
 
 fn count_provider_groups(groups: &[HostSupportGroup], provider: &str) -> usize {
     let first = groups.partition_point(|group| group.provider.as_str() < provider);
-    let end = groups[first..].partition_point(|group| group.provider == provider);
-    end
+    groups[first..].partition_point(|group| group.provider == provider)
 }
 
 #[expect(
