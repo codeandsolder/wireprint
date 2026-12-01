@@ -38,3 +38,6 @@ A useful request observation has at least these axes:
 ## Safety boundary
 
 The default tool is for ordinary unauthenticated requests and passive/benign differentials. It does not solve CAPTCHAs, forge server-issued state, brute force, authenticate, or send attack payloads.
+
+
+When an observation carries measured H2, H3 or TLS morphology, endpoint fusion derives transport-provider signals from the current classifier and the measured shape, not from saved matches or cached provider labels. Explicit normalized provider evidence without a corresponding measured shape remains valid input. Passive reclassification refreshes the serialized transport classifiers as well; malformed saved H3 parameter records fail reclassification before any observation fields are changed and cannot originate a provider signal in endpoint fusion.

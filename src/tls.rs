@@ -463,7 +463,7 @@ fn parse_new_session_ticket(length: u32, body: &[u8]) -> Result<TlsSessionTicket
     Ok(TlsSessionTicketShape {
         length,
         lifetime_hint,
-        lifetime_bucket_60s: lifetime_hint.saturating_add(30) / 60 * 60,
+        lifetime_bucket_60s: lifetime_bucket(lifetime_hint),
         nonce_length,
         extension_ids: non_grease_ids(&extensions),
         grease_extension_count: grease_count(&extensions),
@@ -541,6 +541,21 @@ fn parse_alpn(value: &[u8]) -> Result<Option<String>> {
     Ok(Some(
         String::from_utf8_lossy(&list[1..=name_len]).into_owned(),
     ))
+}
+
+const fn lifetime_bucket(lifetime: u32) -> u32 {
+    lifetime.saturating_add(30) / 60 * 60
+}
+
+/// Refresh derived morphology labels and ticket buckets from captured shape fields.
+pub(crate) fn reclassify(morphology: &TlsServerMorphology) -> TlsServerMorphology {
+    let mut refreshed = morphology.clone();
+    refreshed.classifier = TLS_MORPHOLOGY_VERSION.into();
+    for ticket in &mut refreshed.new_session_tickets {
+        ticket.lifetime_bucket_60s = lifetime_bucket(ticket.lifetime_hint);
+    }
+    refreshed.family_match = classify_morphology(&refreshed);
+    refreshed
 }
 
 fn classify_morphology(morphology: &TlsServerMorphology) -> Option<TlsMorphologyMatch> {
@@ -1007,6 +1022,25 @@ mod tests {
             handshake_lengths: BTreeMap::new(),
             family_match: None,
         }
+    }
+
+    #[test]
+    fn replay_refreshes_tls_matches_and_derived_ticket_buckets() {
+        let mut original = synthetic_morphology(
+            0x1301,
+            vec![51, 43],
+            vec![
+                ticket(210, 64_800, 1, vec![], 1),
+                ticket(210, 64_800, 1, vec![], 1),
+            ],
+        );
+        original.classifier = "obsolete".into();
+        original.family_match = Some(provider_match("obsolete", "akamai", "obsolete"));
+        original.new_session_tickets[0].lifetime_bucket_60s = 0;
+        let refreshed = reclassify(&original);
+        assert_eq!(refreshed.classifier, TLS_MORPHOLOGY_VERSION);
+        assert_eq!(refreshed.new_session_tickets[0].lifetime_bucket_60s, 64_800);
+        assert_eq!(provider_signals(&refreshed)[0].provider, "cloudflare");
     }
 
     #[test]

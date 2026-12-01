@@ -329,6 +329,17 @@ pub fn classify_h2_preface(
     }
 }
 
+/// Recompute derived control order and fingerprint matches from measured fields.
+pub(crate) fn reclassify(preface: &H2ServerPreface) -> H2ServerPreface {
+    classify_h2_preface(
+        preface.peer_initial_settings_received,
+        preface.settings.clone(),
+        preface.first_connection_window_update,
+        preface.first_connection_window_update_before_settings_ack,
+        preface.peer_acknowledged_local_initial_settings,
+    )
+}
+
 #[must_use = "the derived provider signals must be consumed to affect the assessment"]
 pub fn provider_signals(preface: &H2ServerPreface) -> Vec<ProviderSignal> {
     let Some(exact) = preface.exact_match.as_ref() else {
@@ -360,7 +371,10 @@ fn derive_control_order(
     window_before_ack: Option<bool>,
     ack_received: bool,
 ) -> Vec<H2ControlFrame> {
-    if !settings_received {
+    if !settings_received
+        || (first_window_update.is_none() && window_before_ack.is_some())
+        || (window_before_ack == Some(false) && !ack_received)
+    {
         return Vec::new();
     }
 
