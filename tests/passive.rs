@@ -18,7 +18,7 @@ fn passive_classification_reuses_real_evidence_without_new_requests() -> anyhow:
         },
     ];
     let body = b"<html>challenge</html>";
-    classify_observation(&mut observation, Some(body));
+    classify_observation(&mut observation, Some(body))?;
     assert_eq!(
         observation.outcome.as_ref().map(|outcome| &outcome.kind),
         Some(&wireprint::OutcomeKind::Challenge)
@@ -31,7 +31,7 @@ fn passive_classification_reuses_real_evidence_without_new_requests() -> anyhow:
     assert_eq!(observation.remote, peer_before);
     assert_eq!(serde_json::to_value(&observation.dns)?, dns_before);
     let first = serde_json::to_value(&observation)?;
-    classify_observation(&mut observation, Some(body));
+    classify_observation(&mut observation, Some(body))?;
     assert_eq!(serde_json::to_value(&observation)?, first);
     Ok(())
 }
@@ -94,4 +94,114 @@ fn replay_only_attributes_routing_context_to_its_bound_resource() -> anyhow::Res
             .is_empty()
     );
     Ok(())
+}
+
+#[test]
+fn raw_transport_shapes_replace_cached_provider_labels() -> anyhow::Result<()> {
+    use wireprint::{
+        EndpointEvidence, H2Setting, H3FingerprintMatch, H3FingerprintMatchKind,
+        ProviderEvidenceChannel, ProviderSignal, classify_h2_preface, classify_h3_quic,
+    };
+    let mut observation: Observation =
+        serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
+    let mut h2 = classify_h2_preface(
+        true,
+        vec![
+            H2Setting { id: 3, value: 100 },
+            H2Setting {
+                id: 4,
+                value: 65_536,
+            },
+            H2Setting {
+                id: 5,
+                value: 16_777_215,
+            },
+        ],
+        Some(2_147_418_112),
+        Some(true),
+        true,
+    );
+    h2.classifier = "obsolete".into();
+    h2.exact_match = None;
+    h2.effective_connection_window = 0;
+    h2.control_order.clear();
+    observation.h2_server_preface = Some(h2);
+    let mut h3 = classify_h3_quic(1, "h3", Vec::new(), &[])?;
+    h3.exact_match = Some(H3FingerprintMatch {
+        name: "stale".into(),
+        kind: H3FingerprintMatchKind::Exact,
+        provider_family: Some("fastly".into()),
+        implementation_family: None,
+    });
+    observation.h3_server_fingerprint = Some(h3);
+    observation.provider_signals.push(ProviderSignal {
+        provider: "fastly".into(),
+        channel: ProviderEvidenceChannel::H3Transport,
+        classifier: "obsolete".into(),
+        evidence: vec!["stale".into()],
+    });
+    let current = EndpointEvidence::from(&observation).provider_signals;
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].provider, "cloudflare");
+    assert_eq!(current[0].channel, ProviderEvidenceChannel::H2Transport);
+
+    classify_observation(&mut observation, None)?;
+    assert_eq!(observation.provider_signals, current);
+    assert_eq!(
+        observation
+            .h2_server_preface
+            .as_ref()
+            .and_then(|preface| preface.exact_match.as_ref())
+            .and_then(|matched| matched.provider_family.as_deref()),
+        Some("cloudflare")
+    );
+    assert!(
+        observation
+            .h3_server_fingerprint
+            .as_ref()
+            .is_some_and(|fingerprint| fingerprint.exact_match.is_none())
+    );
+    Ok(())
+}
+
+#[test]
+fn malformed_saved_h3_wire_cannot_vote_or_partially_modify_replay() -> anyhow::Result<()> {
+    use wireprint::{
+        EndpointEvidence, ProviderEvidenceChannel, ProviderSignal, QuicTransportParameterWire,
+        classify_h3_quic,
+    };
+    let mut observation: Observation =
+        serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
+    let mut fingerprint = classify_h3_quic(1, "h3", Vec::new(), &[])?;
+    fingerprint
+        .transport_parameter_wire
+        .push(QuicTransportParameterWire {
+            id: 27,
+            length: 1,
+            raw_hex: "+1".into(),
+        });
+    observation.h3_server_fingerprint = Some(fingerprint);
+    observation.provider_signals.push(ProviderSignal {
+        provider: "fastly".into(),
+        channel: ProviderEvidenceChannel::H3Transport,
+        classifier: "obsolete".into(),
+        evidence: vec!["stale".into()],
+    });
+    assert!(
+        EndpointEvidence::from(&observation)
+            .provider_signals
+            .iter()
+            .all(|signal| signal.channel != ProviderEvidenceChannel::H3Transport)
+    );
+    let before = serde_json::to_value(&observation)?;
+    assert!(classify_observation(&mut observation, None).is_err());
+    assert_eq!(serde_json::to_value(&observation)?, before);
+    Ok(())
+}
+
+#[test]
+fn inconsistent_h2_ack_metadata_cannot_invent_an_ack() {
+    let preface = wireprint::classify_h2_preface(true, vec![], Some(1), Some(false), false);
+    assert!(preface.control_order.is_empty());
+    assert!(preface.exact_match.is_none());
 }

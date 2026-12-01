@@ -490,6 +490,38 @@ pub fn observation_routing_address(observation: &Observation) -> Option<IpAddr> 
 }
 
 impl Observation {
+    /// Recompute transport signals when their measured shape is present.
+    /// Explicit normalized evidence without a corresponding shape remains
+    /// valid input to endpoint fusion; a conflicting cached label does not.
+    fn current_provider_signals(&self) -> Vec<ProviderSignal> {
+        let mut signals =
+            self.provider_signals
+                .iter()
+                .filter(|signal| match signal.channel {
+                    ProviderEvidenceChannel::H2Transport => self.h2_server_preface.is_none(),
+                    ProviderEvidenceChannel::H3Transport => self.h3_server_fingerprint.is_none(),
+                    ProviderEvidenceChannel::TlsMorphology => self.tls_server_morphology.is_none(),
+                    ProviderEvidenceChannel::ResponseMetadata
+                    | ProviderEvidenceChannel::RoutingDns => true,
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+        if let Some(preface) = &self.h2_server_preface {
+            signals.extend(crate::h2::provider_signals(&crate::h2::reclassify(preface)));
+        }
+        if let Some(fingerprint) = &self.h3_server_fingerprint
+            && let Ok(refreshed) = crate::h3::reclassify(fingerprint)
+        {
+            signals.extend(crate::h3::provider_signals(&refreshed));
+        }
+        if let Some(morphology) = &self.tls_server_morphology {
+            signals.extend(crate::tls::provider_signals(&crate::tls::reclassify(
+                morphology,
+            )));
+        }
+        signals
+    }
+
     /// Retain the original snapshot for replay, but never derive endpoint
     /// context from a snapshot for a different or unidentified resource.
     fn bound_routing_context(&self) -> Vec<RoutingContext> {
@@ -533,7 +565,7 @@ impl From<&Observation> for EndpointEvidence {
             routing_bound_evidence: observation.dns.as_ref().map_or_default(|dns| {
                 dns.bound_routing_evidence(observation.selected_endpoint.as_deref())
             }),
-            provider_signals: observation.provider_signals.clone(),
+            provider_signals: observation.current_provider_signals(),
             routing_context: observation.bound_routing_context(),
         }
     }

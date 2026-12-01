@@ -199,7 +199,53 @@ pub fn classify_h3_quic(
     settings: Vec<H3Setting>,
     raw_transport_parameters: &[u8],
 ) -> Result<H3ServerFingerprint> {
-    let alpn = alpn.into();
+    classify_wire(
+        quic_version,
+        alpn.into(),
+        settings,
+        parse_quic_transport_parameter_wire(raw_transport_parameters)?,
+    )
+}
+
+/// A captured parameter record preserves the numeric ID, value bytes and
+/// original order. Replay validates the stored representation before deriving
+/// anything from it; a serialized match is never the source of a new match.
+pub(crate) fn reclassify(fingerprint: &H3ServerFingerprint) -> Result<H3ServerFingerprint> {
+    let mut seen = BTreeSet::new();
+    for parameter in &fingerprint.transport_parameter_wire {
+        if parameter.id >= (1 << 62) || !seen.insert(parameter.id) {
+            bail!(
+                "invalid or duplicate captured QUIC transport parameter {}",
+                parameter.id
+            );
+        }
+        if !parameter.raw_hex.len().is_multiple_of(2)
+            || u64::try_from(parameter.raw_hex.len() / 2)? != parameter.length
+            || !parameter
+                .raw_hex
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            bail!(
+                "invalid captured QUIC transport parameter {} value",
+                parameter.id
+            );
+        }
+    }
+    classify_wire(
+        fingerprint.quic_version,
+        fingerprint.alpn.clone(),
+        fingerprint.settings.clone(),
+        fingerprint.transport_parameter_wire.clone(),
+    )
+}
+
+fn classify_wire(
+    quic_version: u32,
+    alpn: String,
+    settings: Vec<H3Setting>,
+    wire: Vec<QuicTransportParameterWire>,
+) -> Result<H3ServerFingerprint> {
     let mut seen = BTreeSet::new();
     for setting in &settings {
         if setting.id >= (1 << 62) || setting.value >= (1 << 62) {
@@ -209,7 +255,6 @@ pub fn classify_h3_quic(
             bail!("duplicate HTTP/3 setting {}", setting.id);
         }
     }
-    let wire = parse_quic_transport_parameter_wire(raw_transport_parameters)?;
     let stable = stable_transport_parameters(&wire)?;
     let structure = transport_structure(&wire)?;
     let normalized_settings = normalize_settings(&settings);

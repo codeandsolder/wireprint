@@ -49,7 +49,29 @@ pub fn h2_from_wreq_response(response: &wreq::Response) -> Option<H2ServerPrefac
 /// decides whether to persist raw body bytes separately. This function clears
 /// any previously stored raw body prefix. Repeated calls replace derived
 /// evidence rather than append duplicate provider signals.
-pub fn classify_observation(observation: &mut Observation, body_prefix: Option<&[u8]>) {
+///
+/// # Errors
+///
+/// Returns an error before modifying the observation if its captured H3
+/// transport-parameter records or settings cannot be reclassified.
+pub fn classify_observation(
+    observation: &mut Observation,
+    body_prefix: Option<&[u8]>,
+) -> anyhow::Result<()> {
+    let h3 = observation
+        .h3_server_fingerprint
+        .as_ref()
+        .map(crate::h3::reclassify)
+        .transpose()?;
+    observation.h3_server_fingerprint = h3;
+    observation.h2_server_preface = observation
+        .h2_server_preface
+        .as_ref()
+        .map(crate::h2::reclassify);
+    observation.tls_server_morphology = observation
+        .tls_server_morphology
+        .as_ref()
+        .map(crate::tls::reclassify);
     let body = body_prefix.unwrap_or_default();
     observation.outcome = observation
         .status
@@ -66,21 +88,6 @@ pub fn classify_observation(observation: &mut Observation, body_prefix: Option<&
             ProviderEvidenceChannel::ResponseMetadata | ProviderEvidenceChannel::RoutingDns
         )
     });
-    if let Some(preface) = &observation.h2_server_preface {
-        observation
-            .provider_signals
-            .extend(crate::h2::provider_signals(preface));
-    }
-    if let Some(fingerprint) = &observation.h3_server_fingerprint {
-        observation
-            .provider_signals
-            .extend(crate::h3::provider_signals(fingerprint));
-    }
-    if let Some(morphology) = &observation.tls_server_morphology {
-        observation
-            .provider_signals
-            .extend(crate::tls::provider_signals(morphology));
-    }
     observation.body_prefix = None;
     observation.body_captured_bytes = None;
     observation.body_prefix_sha256 = None;
@@ -94,7 +101,10 @@ pub fn classify_observation(observation: &mut Observation, body_prefix: Option<&
         observation.body_template_normalizer = evidence.template_normalizer;
         // Do not implicitly persist potentially sensitive response text.
     }
-    observation.endpoint_assessment = Some(assess_endpoint(&EndpointEvidence::from(&*observation)));
+    let evidence = EndpointEvidence::from(&*observation);
+    observation.provider_signals = evidence.provider_signals.clone();
+    observation.endpoint_assessment = Some(assess_endpoint(&evidence));
+    Ok(())
 }
 
 #[derive(Debug)]
