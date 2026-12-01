@@ -498,7 +498,7 @@ mod tests {
             &mut Vec::new(),
             64,
             None,
-            Some(Instant::now() + std::time::Duration::from_millis(100)),
+            Some(Instant::now() + Duration::from_millis(100)),
         )
         .await;
         assert_eq!(captured.body, b"prefix");
