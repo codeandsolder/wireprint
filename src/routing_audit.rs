@@ -1,4 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+
+use ipnet::IpNet;
 
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +11,7 @@ use crate::model::{
     parse_ip_or_socket,
 };
 
-pub const ROUTING_CONTEXT_AUDIT_VERSION: &str = "builtin-routing-context-audit-v2";
+pub const ROUTING_CONTEXT_AUDIT_VERSION: &str = "builtin-routing-context-audit-v3";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RoutingAuditSample {
@@ -79,7 +82,10 @@ pub struct RoutingContextAudit {
     pub counting_unit: String,
     pub classification_policy: String,
     pub min_labeled_hosts: usize,
+    /// Number of submitted rows, including rejected rows.
     pub sample_count: usize,
+    /// Rows contributing at least one valid ASN context.
+    pub accepted_sample_count: usize,
     pub distinct_hosts: usize,
     pub distinct_asns: usize,
     pub class_counts: BTreeMap<AsnAuditClass, usize>,
@@ -89,16 +95,16 @@ pub struct RoutingContextAudit {
 }
 
 #[derive(Default)]
-struct AsnBuild {
-    names: BTreeSet<String>,
+struct AsnBuild<'a> {
+    names: BTreeSet<&'a str>,
     hosts: BTreeSet<String>,
     labeled_hosts: BTreeSet<String>,
     unlabeled_hosts: BTreeSet<String>,
-    provider_hosts: BTreeMap<String, BTreeSet<String>>,
-    host_providers: BTreeMap<String, BTreeSet<String>>,
-    prefixes: BTreeSet<String>,
-    vantages: BTreeSet<String>,
-    endpoints: BTreeSet<String>,
+    provider_hosts: BTreeMap<&'a str, BTreeSet<String>>,
+    host_providers: BTreeMap<String, BTreeSet<&'a str>>,
+    prefixes: BTreeSet<IpNet>,
+    vantages: BTreeSet<&'a str>,
+    endpoints: BTreeSet<IpAddr>,
 }
 
 #[derive(Default)]
@@ -108,12 +114,37 @@ struct ProviderBuild {
 }
 
 #[derive(Default)]
-struct HostBuild {
-    providers: BTreeSet<String>,
+struct HostBuild<'a> {
+    providers: BTreeSet<&'a str>,
     asns: BTreeSet<u32>,
-    prefixes: BTreeSet<String>,
-    vantages: BTreeSet<String>,
-    endpoints: BTreeSet<String>,
+    prefixes: BTreeSet<IpNet>,
+    vantages: BTreeSet<&'a str>,
+    endpoints: BTreeSet<IpAddr>,
+}
+
+// Match URL-derived hostname identities, including IDNA and literal IPs.
+// This is a hostname field, not a URL or a socket address.
+fn canonical_host(value: &str) -> Option<String> {
+    let value = value.trim();
+    if let Ok(ip) = value.parse::<IpAddr>() {
+        return Some(ip.to_string());
+    }
+    if value.contains('%') {
+        return None;
+    }
+    match url::Host::parse(value).ok()? {
+        url::Host::Ipv4(ip) => Some(ip.to_string()),
+        url::Host::Ipv6(ip) => Some(ip.to_string()),
+        url::Host::Domain(mut host) => {
+            host.truncate(host.strip_suffix('.').unwrap_or(&host).len());
+            (!host.is_empty()
+                && host.len() <= 253
+                && host
+                    .split('.')
+                    .all(|label| !label.is_empty() && label.len() <= 63))
+            .then_some(host)
+        }
+    }
 }
 
 #[must_use = "the derived audit samples are returned rather than stored"]
@@ -176,81 +207,83 @@ pub fn audit_routing_samples(
 ) -> RoutingContextAudit {
     let min_labeled_hosts = min_labeled_hosts.max(1);
 
-    let mut by_asn = BTreeMap::<u32, AsnBuild>::new();
-    let mut by_provider = BTreeMap::<String, ProviderBuild>::new();
-    let mut by_host = BTreeMap::<String, HostBuild>::new();
+    let mut by_asn = BTreeMap::<u32, AsnBuild<'_>>::new();
+    let mut by_provider = BTreeMap::<&str, ProviderBuild>::new();
+    let mut by_host = BTreeMap::<String, HostBuild<'_>>::new();
+    let mut accepted_sample_count = 0;
 
     for sample in samples {
-        // Normalized samples may omit an endpoint, but an explicitly supplied
-        // endpoint must be a real IP and any supplied CIDR must contain it.
+        let Some(host) = canonical_host(&sample.host) else {
+            continue;
+        };
         let address = sample.endpoint.as_deref().and_then(parse_ip_or_socket);
         if sample.endpoint.is_some() && address.is_none() {
             continue;
         }
-        let endpoint = address.map(|address| address.to_string());
-        let host_slot = by_host.entry(sample.host.clone()).or_default();
-        if let Some(provider) = &sample.provider {
-            let _ = host_slot.providers.insert(provider.clone());
+        let mut contexts = sample
+            .contexts
+            .iter()
+            .filter_map(|context| {
+                let asn = context.asn.filter(|asn| *asn != 0)?;
+                let prefix = context.validated_prefix(address)?;
+                Some((asn, prefix, context.as_name.as_deref()))
+            })
+            .peekable();
+        if contexts.peek().is_none() {
+            continue;
         }
-        if let Some(vantage) = &sample.vantage {
-            let _ = host_slot.vantages.insert(vantage.clone());
-        }
-        if let Some(endpoint) = &endpoint {
-            let _ = host_slot.endpoints.insert(endpoint.clone());
-        }
+        accepted_sample_count += 1;
+        let provider = sample
+            .provider
+            .as_deref()
+            .filter(|provider| !provider.trim().is_empty());
+        let vantage = sample.vantage.as_deref();
+        let host_slot = by_host.entry(host.clone()).or_default();
+        host_slot.providers.extend(provider);
+        host_slot.vantages.extend(vantage);
+        host_slot.endpoints.extend(address);
 
         let mut sample_asns = BTreeSet::new();
-        for context in &sample.contexts {
-            let Some(context) = context.canonicalized_for(address) else {
-                continue;
-            };
-            let Some(asn) = context.asn else {
-                continue;
-            };
-            let _ = sample_asns.insert(asn);
+        for (asn, prefix, name) in contexts {
             let slot = by_asn.entry(asn).or_default();
-            let _ = slot.hosts.insert(sample.host.clone());
-            if let Some(name) = &context.as_name {
-                let _ = slot.names.insert(name.clone());
+            slot.names.extend(name);
+            slot.prefixes.extend(prefix);
+            host_slot.prefixes.extend(prefix);
+            // Context rows can repeat the same ASN with different prefixes
+            // or names. Record all metadata but count the sample's ASN once.
+            if !sample_asns.insert(asn) {
+                continue;
             }
-            if let Some(prefix) = &context.prefix {
-                let _ = slot.prefixes.insert(prefix.clone());
-                let _ = host_slot.prefixes.insert(prefix.clone());
-            }
-            if let Some(vantage) = &sample.vantage {
-                let _ = slot.vantages.insert(vantage.clone());
-            }
-            if let Some(endpoint) = &endpoint {
-                let _ = slot.endpoints.insert(endpoint.clone());
-            }
+            let _ = slot.hosts.insert(host.clone());
+            slot.vantages.extend(vantage);
+            slot.endpoints.extend(address);
             let _ = host_slot.asns.insert(asn);
-
-            if let Some(provider) = &sample.provider {
-                let _ = slot.labeled_hosts.insert(sample.host.clone());
+            if let Some(provider) = provider {
+                let _ = slot.labeled_hosts.insert(host.clone());
                 let _ = slot
                     .provider_hosts
-                    .entry(provider.clone())
+                    .entry(provider)
                     .or_default()
-                    .insert(sample.host.clone());
+                    .insert(host.clone());
                 let _ = slot
                     .host_providers
-                    .entry(sample.host.clone())
+                    .entry(host.clone())
                     .or_default()
-                    .insert(provider.clone());
+                    .insert(provider);
             } else {
-                let _ = slot.unlabeled_hosts.insert(sample.host.clone());
+                let _ = slot.unlabeled_hosts.insert(host.clone());
             }
         }
 
-        if let Some(provider) = &sample.provider {
-            let provider_slot = by_provider.entry(provider.clone()).or_default();
-            let _ = provider_slot.hosts.insert(sample.host.clone());
+        if let Some(provider) = provider {
+            let provider_slot = by_provider.entry(provider).or_default();
+            let _ = provider_slot.hosts.insert(host.clone());
             for asn in sample_asns {
                 let _ = provider_slot
                     .asn_hosts
                     .entry(asn)
                     .or_default()
-                    .insert(sample.host.clone());
+                    .insert(host.clone());
             }
         }
     }
@@ -269,7 +302,7 @@ pub fn audit_routing_samples(
         let providers = slot
             .provider_hosts
             .iter()
-            .map(|(provider, hosts)| (provider.clone(), hosts.len()))
+            .map(|(provider, hosts)| ((*provider).to_owned(), hosts.len()))
             .collect::<BTreeMap<_, _>>();
         let top = providers
             .iter()
@@ -305,7 +338,7 @@ pub fn audit_routing_samples(
         asns.push(AsnRoutingAudit {
             asn,
             class,
-            as_names: slot.names.into_iter().collect(),
+            as_names: slot.names.into_iter().map(str::to_owned).collect(),
             distinct_hosts: slot.hosts.len(),
             labeled_hosts: slot.labeled_hosts.len(),
             unlabeled_hosts: slot.unlabeled_hosts.len(),
@@ -315,16 +348,24 @@ pub fn audit_routing_samples(
             top_provider_host_count: top.as_ref().map(|(_, count)| *count),
             top_provider_purity,
             provider_conflict_hosts: conflict_hosts,
-            prefixes: slot.prefixes.into_iter().collect(),
-            vantages: slot.vantages.into_iter().collect(),
-            endpoints: slot.endpoints.into_iter().collect(),
+            prefixes: slot
+                .prefixes
+                .into_iter()
+                .map(|prefix| prefix.to_string())
+                .collect(),
+            vantages: slot.vantages.into_iter().map(str::to_owned).collect(),
+            endpoints: slot
+                .endpoints
+                .into_iter()
+                .map(|address| address.to_string())
+                .collect(),
         });
     }
 
     let providers = by_provider
         .into_iter()
         .map(|(provider, slot)| ProviderAsnAudit {
-            provider,
+            provider: provider.to_owned(),
             distinct_hosts: slot.hosts.len(),
             asns: slot
                 .asn_hosts
@@ -338,21 +379,30 @@ pub fn audit_routing_samples(
         .into_iter()
         .map(|(host, slot)| HostRoutingAudit {
             host,
-            providers: slot.providers.into_iter().collect(),
+            providers: slot.providers.into_iter().map(str::to_owned).collect(),
             asns: slot.asns.into_iter().collect(),
-            prefixes: slot.prefixes.into_iter().collect(),
-            vantages: slot.vantages.into_iter().collect(),
-            endpoints: slot.endpoints.into_iter().collect(),
+            prefixes: slot
+                .prefixes
+                .into_iter()
+                .map(|prefix| prefix.to_string())
+                .collect(),
+            vantages: slot.vantages.into_iter().map(str::to_owned).collect(),
+            endpoints: slot
+                .endpoints
+                .into_iter()
+                .map(|address| address.to_string())
+                .collect(),
         })
         .collect::<Vec<_>>();
 
     RoutingContextAudit {
         classifier: ROUTING_CONTEXT_AUDIT_VERSION.into(),
         reference_policy: "current single-candidate endpoint fusion only; routing context is excluded from provider inference".into(),
-        counting_unit: "distinct_hostname".into(),
+        counting_unit: "distinct_canonical_hostname".into(),
         classification_policy: "pure_in_sample requires exactly one labeled provider, zero unlabeled hosts, no per-host provider conflict, and at least min_labeled_hosts; it is not a mapping recommendation".into(),
         min_labeled_hosts,
         sample_count: samples.len(),
+        accepted_sample_count,
         distinct_hosts: hosts.len(),
         distinct_asns: asns.len(),
         class_counts,
@@ -399,6 +449,58 @@ mod tests {
         assert_eq!(audit.asns[0].prefixes, ["192.0.2.0/24"]);
         sample.endpoint = Some("not-an-ip".into());
         assert_eq!(audit_routing_samples(&[sample], 1).distinct_asns, 0);
+    }
+
+    #[test]
+    fn canonical_hosts_and_invalid_context_rows_do_not_inflate_support() {
+        let mut bad = sample("other.test", Some("akamai"), 54_113);
+        bad.contexts[0].prefix = Some("198.51.100.0/24".into());
+        let mut missing = sample("missing.test", Some("akamai"), 54_113);
+        missing.contexts[0].asn = None;
+        let mut zero = sample("reserved.test", Some("akamai"), 0);
+        zero.contexts[0].prefix = None;
+        let audit = audit_routing_samples(
+            &[
+                sample("EXAMPLE.TEST.", Some("cloudflare"), 13_335),
+                sample("example.test", Some("cloudflare"), 13_335),
+                sample("bücher.test", Some("cloudflare"), 13_335),
+                sample("xn--bcher-kva.test.", Some("cloudflare"), 13_335),
+                sample("bad..test", Some("akamai"), 54_113),
+                sample("https://other.test/", Some("akamai"), 54_113),
+                bad,
+                missing,
+                zero,
+            ],
+            3,
+        );
+        assert_eq!(audit.sample_count, 9);
+        assert_eq!(audit.accepted_sample_count, 4);
+        assert_eq!(audit.distinct_hosts, 2);
+        assert_eq!(audit.distinct_asns, 1);
+        assert_eq!(audit.providers.len(), 1);
+        assert_eq!(audit.providers[0].distinct_hosts, 2);
+        assert_eq!(audit.asns[0].class, AsnAuditClass::InsufficientLabeledHosts);
+    }
+
+    #[test]
+    fn canonical_ip_hosts_preserve_metadata_from_repeated_asn_rows() {
+        let mut first = sample("2001:0db8:0:0:0:0:0:1", Some("fastly"), 54_113);
+        first.endpoint = Some("[2001:db8::1]:443".into());
+        first.contexts[0].prefix = Some("2001:db8::1/64".into());
+        let mut second_context = first.contexts[0].clone();
+        second_context.prefix = Some("2001:db8::/32".into());
+        second_context.as_name = Some("alternate".into());
+        first.contexts.push(second_context);
+        let mut second = first.clone();
+        second.host = "[2001:db8::1]".into();
+        second.endpoint = Some("[2001:db8::1]:8443".into());
+        let audit = audit_routing_samples(&[first, second], 2);
+        assert_eq!(audit.distinct_hosts, 1);
+        assert_eq!(audit.accepted_sample_count, 2);
+        assert_eq!(audit.asns[0].prefixes, ["2001:db8::/32", "2001:db8::/64"]);
+        assert_eq!(audit.asns[0].endpoints, ["2001:db8::1"]);
+        assert_eq!(audit.asns[0].as_names, ["AS54113", "alternate"]);
+        assert_eq!(audit.asns[0].providers["fastly"], 1);
     }
 
     #[test]
