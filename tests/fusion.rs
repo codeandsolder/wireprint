@@ -1032,3 +1032,124 @@ fn captured_stripe_mixed_union_legacy_snapshot_cannot_vote_for_cloudfront() {
                 && element.evidence == ["cname:d1tcqh4bio8cty.cloudfront.net"])
     );
 }
+
+fn azure_dns_answer(family: AddressFamily, ip: &str, names: &[&str]) -> DnsRouteAnswer {
+    let mut owner = "customer.test".to_owned();
+    let cname_links = names
+        .iter()
+        .map(|target| {
+            let link = DnsCnameLink {
+                owner: owner.clone(),
+                target: (*target).into(),
+            };
+            owner = (*target).into();
+            link
+        })
+        .collect();
+    DnsRouteAnswer {
+        family,
+        ips: vec![ip.into()],
+        linked_ips: vec![ip.into()],
+        cname_chain: names.iter().map(|name| (*name).into()).collect(),
+        cname_links,
+        error: None,
+    }
+}
+
+fn azure_dns(answers: Vec<DnsRouteAnswer>) -> DnsProvenance {
+    DnsProvenance {
+        classifier: "test".into(),
+        host: "CUSTOMER.TEST.".into(),
+        connection_candidates: vec![],
+        connection_resolution_unix_ms: None,
+        connection_resolution_reused: false,
+        routing_answers: answers,
+        routing_snapshot_unix_ms: None,
+        routing_snapshot_error: None,
+    }
+}
+
+#[test]
+fn azure_refinement_requires_both_namespace_claims_bound_to_the_peer() {
+    let broad = "catalogartifact.azureedge.net";
+    let specific = "site.azurefd.net";
+    let ipv4 = "192.0.2.1";
+    let ipv6 = "2001:db8::1";
+    let a = azure_dns_answer(AddressFamily::Ipv4, ipv4, &[broad]);
+    let aaaa = azure_dns_answer(AddressFamily::Ipv6, ipv6, &[specific]);
+    let dns = azure_dns(vec![a, aaaa]);
+    for (peer, provider) in [(ipv4, "azure-cloud-edge"), (ipv6, "azure-front-door")] {
+        let evidence = EndpointEvidence {
+            routing_elements: wireprint::detect_routing_snapshot_elements(&dns),
+            routing_bound_evidence: dns.bound_routing_evidence(Some(peer)),
+            ..EndpointEvidence::default()
+        };
+        let assessment = assess_endpoint_core(&evidence);
+        assert_eq!(assessment.state, TerminationState::SingleCandidate);
+        assert_eq!(assessment.candidates[0].provider, provider);
+        assert_eq!(assessment.path_elements.len(), 2);
+    }
+    let dns = azure_dns(vec![azure_dns_answer(
+        AddressFamily::Ipv4,
+        ipv4,
+        &[broad, specific],
+    )]);
+    let assessment = assess_endpoint_core(&EndpointEvidence {
+        routing_elements: wireprint::detect_routing_snapshot_elements(&dns),
+        routing_bound_evidence: dns.bound_routing_evidence(Some(ipv4)),
+        ..EndpointEvidence::default()
+    });
+    assert_eq!(assessment.state, TerminationState::SingleCandidate);
+    assert_eq!(assessment.candidates[0].provider, "azure-front-door");
+    assert_eq!(
+        assessment.candidates[0].evidence,
+        [format!("cname:{broad}"), format!("cname:{specific}")]
+    );
+}
+
+#[test]
+fn replay_rejects_inconsistent_alias_ancestry_but_preserves_reachable_participation() {
+    let peer = "192.0.2.1";
+    let target = "site.azurefd.net";
+    let good = azure_dns_answer(AddressFamily::Ipv4, peer, &[target]);
+    let mut duplicate = good.clone();
+    duplicate.cname_links.push(DnsCnameLink {
+        owner: "Customer.TEST.".into(),
+        target: "SITE.AZUREFD.NET.".into(),
+    });
+    duplicate.cname_links.push(DnsCnameLink {
+        owner: "unrelated.test".into(),
+        target: "site.cdn.cloudflare.net".into(),
+    });
+    let dns = azure_dns(vec![duplicate]);
+    assert_eq!(
+        dns.bound_routing_evidence(Some(peer)),
+        ["host:customer.test", "cname:site.azurefd.net"]
+    );
+    let claims = wireprint::detect_routing_snapshot_elements(&dns);
+    assert_eq!(claims.len(), 1);
+    assert_eq!(claims[0].product, "azure-front-door");
+
+    let mut branch = good.clone();
+    branch.cname_links.push(DnsCnameLink {
+        owner: "customer.test".into(),
+        target: "site.cdn.cloudflare.net".into(),
+    });
+    let mut cycle = good.clone();
+    cycle.cname_links.push(DnsCnameLink {
+        owner: target.into(),
+        target: "customer.test".into(),
+    });
+    let mut disconnected = good.clone();
+    disconnected.cname_links[0].owner = "unrelated.test".into();
+    let mut forged = good.clone();
+    forged.cname_chain.push("site.cdn.cloudflare.net".into());
+    let mut wrong_family = good.clone();
+    wrong_family.family = AddressFamily::Ipv6;
+    let mut absent_ip = good;
+    absent_ip.ips.clear();
+    for answer in [branch, cycle, disconnected, forged, wrong_family, absent_ip] {
+        let dns = azure_dns(vec![answer]);
+        assert!(dns.bound_routing_evidence(Some(peer)).is_empty(), "{dns:?}");
+    }
+}

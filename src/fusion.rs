@@ -5,7 +5,7 @@ use crate::model::{
     ProviderEvidenceChannel, ProviderSupport, TerminationState,
 };
 
-pub const ENDPOINT_FUSION_VERSION: &str = "builtin-endpoint-v4";
+pub const ENDPOINT_FUSION_VERSION: &str = "builtin-endpoint-v5";
 
 impl ProviderEvidenceChannel {
     const fn originates_termination(self) -> bool {
@@ -42,7 +42,11 @@ fn add_signal(
     channel: ProviderEvidenceChannel,
     evidence: impl IntoIterator<Item = String>,
 ) {
-    let slot = candidates.entry(provider.to_owned()).or_default();
+    let slot = if let Some(slot) = candidates.get_mut(provider) {
+        slot
+    } else {
+        candidates.entry(provider.to_owned()).or_default()
+    };
     if channel.originates_termination() {
         let _ = slot.originating.insert(channel);
     } else {
@@ -63,9 +67,9 @@ fn add_routing_elements(
                 .evidence
                 .iter()
                 .filter(|token| evidence.routing_bound_evidence.contains(*token))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !bound.is_empty() {
+                .cloned();
+            let mut bound = bound.peekable();
+            if bound.peek().is_some() {
                 add_signal(
                     candidates,
                     &element.product,
@@ -109,9 +113,9 @@ pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
                 .evidence
                 .iter()
                 .filter(|token| evidence.routing_bound_evidence.contains(*token))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !bound.is_empty() {
+                .cloned();
+            let mut bound = bound.peekable();
+            if bound.peek().is_some() {
                 add_signal(&mut candidates, &signal.provider, signal.channel, bound);
             }
             continue;
@@ -124,7 +128,7 @@ pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
                 signal.evidence.clone(),
             );
         } else {
-            deferred.push(signal.clone());
+            deferred.push(signal);
         }
     }
 
@@ -138,28 +142,44 @@ pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
                 signal.evidence.clone(),
             );
         } else {
-            unanchored.push(signal);
+            unanchored.push(signal.clone());
         }
+    }
+
+    // A broad Azure edge namespace can refine to Front Door only when
+    // both claims have independent peer-bound DNS evidence. Never transfer
+    // a matching A record's broad claim to a divergent AAAA alias.
+    if candidates.get("azure-front-door").is_some_and(|specific| {
+        specific
+            .originating
+            .contains(&ProviderEvidenceChannel::RoutingDns)
+    }) && candidates.get("azure-cloud-edge").is_some_and(|family| {
+        family.originating.len() == 1
+            && family
+                .originating
+                .contains(&ProviderEvidenceChannel::RoutingDns)
+            && family.corroborating.is_empty()
+    }) && let Some(family) = candidates.remove("azure-cloud-edge")
+        && let Some(specific) = candidates.get_mut("azure-front-door")
+    {
+        specific.evidence.extend(family.evidence);
     }
 
     let candidates = candidates
         .into_iter()
-        .filter_map(|(provider, built)| {
-            if built.originating.is_empty() {
-                return None;
-            }
+        .map(|(provider, built)| {
             let support = if built.originating.len() + built.corroborating.len() >= 2 {
                 ProviderSupport::CrossChannelCorroborated
             } else {
                 ProviderSupport::OriginatingEvidence
             };
-            Some(ProviderCandidate {
+            ProviderCandidate {
                 provider,
                 support,
                 originating_channels: built.originating.into_iter().collect(),
                 corroborating_channels: built.corroborating.into_iter().collect(),
                 evidence: built.evidence.into_iter().collect(),
-            })
+            }
         })
         .collect::<Vec<_>>();
 

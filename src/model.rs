@@ -4,6 +4,7 @@ use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 
 use crate::address_family::AddressFamily;
+use crate::dns_graph::{CnameGraph, normalize_dns_name};
 use crate::h2::H2ServerPreface;
 use crate::h3::H3ServerFingerprint;
 use crate::tls::TlsServerMorphology;
@@ -345,8 +346,12 @@ impl DnsProvenance {
             .routing_answers
             .iter()
             .filter(|answer| answer.error.is_none())
-            .flat_map(|answer| &answer.ips)
-            .filter_map(|text| text.parse::<IpAddr>().ok());
+            .flat_map(|answer| {
+                answer.ips.iter().filter_map(|text| {
+                    let ip = text.parse::<IpAddr>().ok()?;
+                    answer.family.accepts(SocketAddr::new(ip, 0)).then_some(ip)
+                })
+            });
         let mut binding = RoutingSnapshotBinding::Unverified;
         for ip in observed {
             if ip == peer {
@@ -364,24 +369,36 @@ impl DnsProvenance {
             return Vec::new();
         };
         let mut evidence = Vec::new();
+        let root = normalize_dns_name(&self.host);
         for answer in &self.routing_answers {
-            if answer.error.is_some() {
+            if answer.error.is_some()
+                || !answer.family.accepts(SocketAddr::new(peer, 0))
+                || !answer
+                    .ips
+                    .iter()
+                    .any(|text| text.parse::<IpAddr>().ok() == Some(peer))
+                || !answer
+                    .linked_ips
+                    .iter()
+                    .any(|text| text.parse::<IpAddr>().ok() == Some(peer))
+            {
                 continue;
             }
-            if answer
-                .linked_ips
-                .iter()
-                .any(|text| text.parse::<IpAddr>().ok() == Some(peer))
+            let (chain, unambiguous) = CnameGraph::new(&answer.cname_links).linear_chain(&root);
+            if !unambiguous
+                || chain.len() != answer.cname_chain.len()
+                || !chain
+                    .iter()
+                    .zip(&answer.cname_chain)
+                    .all(|(name, saved)| *name == normalize_dns_name(saved))
             {
-                let token = format!("host:{}", self.host);
+                continue;
+            }
+            for token in std::iter::once(format!("host:{root}"))
+                .chain(chain.into_iter().map(|name| format!("cname:{name}")))
+            {
                 if !evidence.contains(&token) {
                     evidence.push(token);
-                }
-                for name in &answer.cname_chain {
-                    let token = format!("cname:{name}");
-                    if !evidence.contains(&token) {
-                        evidence.push(token);
-                    }
                 }
             }
         }
@@ -494,18 +511,18 @@ impl Observation {
     /// Explicit normalized evidence without a corresponding shape remains
     /// valid input to endpoint fusion; a conflicting cached label does not.
     fn current_provider_signals(&self) -> Vec<ProviderSignal> {
-        let mut signals =
-            self.provider_signals
-                .iter()
-                .filter(|signal| match signal.channel {
-                    ProviderEvidenceChannel::H2Transport => self.h2_server_preface.is_none(),
-                    ProviderEvidenceChannel::H3Transport => self.h3_server_fingerprint.is_none(),
-                    ProviderEvidenceChannel::TlsMorphology => self.tls_server_morphology.is_none(),
-                    ProviderEvidenceChannel::ResponseMetadata
-                    | ProviderEvidenceChannel::RoutingDns => true,
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+        let mut signals = self
+            .provider_signals
+            .iter()
+            .filter(|signal| match signal.channel {
+                ProviderEvidenceChannel::H2Transport => self.h2_server_preface.is_none(),
+                ProviderEvidenceChannel::H3Transport => self.h3_server_fingerprint.is_none(),
+                ProviderEvidenceChannel::TlsMorphology => self.tls_server_morphology.is_none(),
+                ProviderEvidenceChannel::ResponseMetadata => true,
+                ProviderEvidenceChannel::RoutingDns => self.dns.is_none(),
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         if let Some(preface) = &self.h2_server_preface {
             signals.extend(crate::h2::provider_signals(&crate::h2::reclassify(preface)));
         }
@@ -561,7 +578,10 @@ impl From<&Observation> for EndpointEvidence {
                     dns.routing_snapshot_binding(observation.selected_endpoint.as_deref())
                 }),
             response_elements: observation.path_elements.clone(),
-            routing_elements: observation.routing_elements.clone(),
+            routing_elements: observation.dns.as_ref().map_or_else(
+                || observation.routing_elements.clone(),
+                crate::routing::detect_routing_snapshot_elements,
+            ),
             routing_bound_evidence: observation.dns.as_ref().map_or_default(|dns| {
                 dns.bound_routing_evidence(observation.selected_endpoint.as_deref())
             }),

@@ -12,6 +12,7 @@ use tokio::time::Instant;
 use wreq::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::address_family::AddressFamily;
+use crate::dns_graph::{CnameGraph, normalize_dns_name};
 use crate::model::{DnsCnameLink, DnsProvenance, DnsRouteAnswer};
 use crate::probe_common::{unique_ips, unix_ms};
 
@@ -241,7 +242,7 @@ fn parse_dns_lookup(host: &str, family: AddressFamily, lookup: &Lookup) -> DnsRo
     let mut ips = Vec::new();
     let mut address_owners = Vec::new();
     let mut cname_links = Vec::new();
-    let mut aliases = HashMap::<String, HashSet<String>>::new();
+    let mut seen_ips = HashSet::new();
 
     for record in lookup.answers() {
         let owner = normalize_dns_name(&record.name.to_string());
@@ -252,17 +253,13 @@ fn parse_dns_lookup(host: &str, family: AddressFamily, lookup: &Lookup) -> DnsRo
             );
             if relevant {
                 let token = ip.to_string();
-                if !ips.contains(&token) {
+                if seen_ips.insert(ip) {
                     ips.push(token.clone());
                 }
                 address_owners.push((owner, token));
             }
         } else if let RData::CNAME(cname) = &record.data {
             let target = normalize_dns_name(&cname.0.to_string());
-            let _ = aliases
-                .entry(owner.clone())
-                .or_default()
-                .insert(target.clone());
             let link = DnsCnameLink { owner, target };
             if !cname_links.contains(&link) {
                 cname_links.push(link);
@@ -270,36 +267,19 @@ fn parse_dns_lookup(host: &str, family: AddressFamily, lookup: &Lookup) -> DnsRo
         }
     }
 
-    let mut cname_chain = Vec::new();
-    let mut current = normalize_dns_name(host);
-    let mut seen = HashSet::new();
-    let mut unambiguous = true;
-    while seen.insert(current.clone()) {
-        let Some(targets) = aliases.get(&current) else {
-            break;
-        };
-        if targets.len() != 1 {
-            unambiguous = false;
-            break;
-        }
-        let Some(next) = targets.iter().next().cloned() else {
-            break;
-        };
-        if seen.contains(&next) || cname_chain.len() >= 64 {
-            unambiguous = false;
-            break;
-        }
-        cname_chain.push(next.clone());
-        current = next;
-    }
+    let root = normalize_dns_name(host);
+    let graph = CnameGraph::new(&cname_links);
+    let (cname_chain, unambiguous) = graph.linear_chain(&root);
+    let terminal = cname_chain.last().unwrap_or(&root);
 
     // Do not bind an alias merely because a sibling RR in the same DNS
     // response contains the selected address. Its *owner* must equal the
     // unambiguous terminal CNAME target, or the original host if no aliases.
     let linked_ips = if unambiguous {
+        let mut seen = HashSet::new();
         address_owners
             .into_iter()
-            .filter_map(|(owner, ip)| (owner == current).then_some(ip))
+            .filter_map(|(owner, ip)| (&owner == terminal && seen.insert(ip.clone())).then_some(ip))
             .collect::<Vec<_>>()
     } else {
         Vec::new()
@@ -352,10 +332,6 @@ pub(crate) fn selected_endpoint(
         .iter()
         .any(|candidate| candidate == &peer_ip)
         .then_some(peer_ip)
-}
-
-fn normalize_dns_name(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
 #[cfg(test)]
