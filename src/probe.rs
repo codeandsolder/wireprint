@@ -9,10 +9,12 @@ use tokio_util::io::StreamReader;
 use crate::address_family::AddressFamily;
 use crate::dns::{
     RecordingResolver, RoutingDnsSnapshot, RoutingDnsSnapshotter, build_dns_provenance,
-    host_from_url, selected_endpoint,
+    selected_endpoint,
 };
 use crate::h2::provider_signals as h2_provider_signals;
-use crate::model::{DnsProvenance, Header, Observation, PathElement, RequestProfile};
+use crate::model::{
+    DnsProvenance, Header, Observation, PathElement, RequestProfile, host_from_url,
+};
 use crate::probe_common::{
     capture_classified_response, family_bind_address, finalize_observation, unix_ms,
 };

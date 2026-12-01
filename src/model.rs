@@ -8,6 +8,23 @@ use crate::h3::H3ServerFingerprint;
 use crate::tls::TlsServerMorphology;
 use crate::transport::TransportProfile;
 
+/// Unbracketed host suitable for socket resolution; preserve absolute DNS names.
+pub(crate) fn url_host(url: &url::Url) -> Option<String> {
+    Some(match url.host()? {
+        url::Host::Domain(host) => host.to_owned(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    })
+}
+
+/// Canonical identity for evidence grouping, independent of URI syntax.
+pub(crate) fn host_from_url(value: &str) -> Option<String> {
+    let mut host = url_host(&url::Url::parse(value).ok()?)?;
+    host.truncate(host.trim_end_matches('.').len());
+    host.make_ascii_lowercase();
+    Some(host)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileSet {
     pub profiles: Vec<RequestProfile>,

@@ -63,9 +63,13 @@ fn server_timing_has_metric(value: &str, sought: &str) -> bool {
 }
 
 fn has_header_prefix(headers: &[Header], prefix: &str) -> bool {
-    headers
-        .iter()
-        .any(|header| header.name.to_ascii_lowercase().starts_with(prefix))
+    headers.iter().any(|header| {
+        header
+            .name
+            .as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|name| name.eq_ignore_ascii_case(prefix.as_bytes()))
+    })
 }
 
 fn joined_header_values(headers: &[Header], name: &str) -> String {
@@ -160,7 +164,7 @@ fn cookie_names(headers: &[Header]) -> Vec<String> {
 // Multiple products and comma-combined values are supported.
 fn header_has_product(headers: &[Header], header_name: &str, product: &str) -> bool {
     header_values(headers, header_name).any(|value| {
-        let mut comment_depth = 0u32;
+        let mut comment_depth = 0usize;
         let mut escaped = false;
         let mut token_start = None;
         for (idx, byte) in value.bytes().chain(std::iter::once(b' ')).enumerate() {

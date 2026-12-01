@@ -8,7 +8,6 @@ use hickory_resolver::{
     lookup::Lookup,
     proto::rr::{RData, RecordType},
 };
-use url::Url;
 use wreq::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::address_family::AddressFamily;
@@ -327,15 +326,6 @@ pub(crate) fn selected_endpoint(
         .then_some(peer_ip)
 }
 
-pub(crate) fn host_from_url(value: &str) -> Option<String> {
-    let url = Url::parse(value).ok()?;
-    Some(match url.host()? {
-        url::Host::Domain(host) => normalize_dns_name(host),
-        url::Host::Ipv4(ip) => ip.to_string(),
-        url::Host::Ipv6(ip) => ip.to_string(),
-    })
-}
-
 fn normalize_dns_name(value: &str) -> String {
     value.trim().trim_end_matches('.').to_ascii_lowercase()
 }
@@ -343,6 +333,7 @@ fn normalize_dns_name(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::host_from_url;
 
     #[test]
     fn uri_host_is_canonical_for_dns_and_ip_literals() {

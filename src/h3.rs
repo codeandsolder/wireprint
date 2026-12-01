@@ -202,6 +202,9 @@ pub fn classify_h3_quic(
     let alpn = alpn.into();
     let mut seen = BTreeSet::new();
     for setting in &settings {
+        if setting.id >= (1 << 62) || setting.value >= (1 << 62) {
+            bail!("HTTP/3 setting exceeds QUIC varint range");
+        }
         if !seen.insert(setting.id) {
             bail!("duplicate HTTP/3 setting {}", setting.id);
         }
@@ -507,7 +510,10 @@ fn nginx_h3_structural_match(
         && stable.initial_max_stream_data_uni == Some(stream_buf)
         && stable.initial_max_streams_bidi == Some(*blocked)
         && stable.initial_max_streams_uni == Some(3)
-        && stable.initial_max_data == Some((*blocked + 3).saturating_mul(stream_buf))
+        && blocked
+            .checked_add(3)
+            .and_then(|count| count.checked_mul(stream_buf))
+            .is_some_and(|total| stable.initial_max_data == Some(total))
 }
 
 fn transport_constraints_match(raw: &Value, stable: &QuicStableTransportParameters) -> bool {

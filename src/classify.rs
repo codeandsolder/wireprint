@@ -62,11 +62,12 @@ fn explicit_vendor_challenge(headers: &[Header], body: &[u8], lower: &str) -> Op
 /// requiring one exact whitespace layout. Only invoked for rare gate candidates.
 fn has_normalized_phrase(body: &str, phrase: &str) -> bool {
     body.contains(phrase)
-        || body
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .contains(phrase)
+        || (phrase.split_whitespace().all(|word| body.contains(word))
+            && body
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(phrase))
 }
 
 // Additional browser verification interstitials from preserved main-frame HTML.

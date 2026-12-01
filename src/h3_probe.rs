@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::address_family::AddressFamily;
 use crate::cf_ray::detect_cf_ray_provenance;
-use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter, host_from_url};
+use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
 use crate::fusion::assess_endpoint;
 use crate::h3::{H3ServerFingerprint, H3Setting, classify_h3_quic, provider_signals};
 use crate::model::{DnsProvenance, EndpointEvidence, Header, Observation};
@@ -60,7 +60,7 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
     if url.scheme() != "https" {
         bail!("H3 target must use https: {target}");
     }
-    let host = host_from_url(target).context("H3 target has no hostname")?;
+    let host = crate::model::url_host(&url).context("H3 target has no hostname")?;
     let port = url.port_or_known_default().unwrap_or(443);
     let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
     let mut path = if url.path().is_empty() {
@@ -83,7 +83,7 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
     let routing = RoutingDnsSnapshotter::new().capture(&host).await;
     let dns = DnsProvenance {
         classifier: DNS_CAPTURE_VERSION.into(),
-        host: host.clone(),
+        host: host.trim_end_matches('.').to_ascii_lowercase(),
         connection_candidates,
         connection_resolution_unix_ms: Some(resolution_unix_ms),
         connection_resolution_reused: false,

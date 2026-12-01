@@ -58,6 +58,22 @@ fn malformed_duplicate_wire_fields_are_rejected() {
 }
 
 #[test]
+fn rejects_settings_outside_wire_range() {
+    for setting in [
+        H3Setting {
+            id: 1 << 62,
+            value: 0,
+        },
+        H3Setting {
+            id: 7,
+            value: u64::MAX,
+        },
+    ] {
+        assert!(classify_h3_quic(1, "h3", vec![setting], &[]).is_err());
+    }
+}
+
+#[test]
 fn parser_accepts_all_quic_varint_widths() {
     let mut raw = Vec::new();
     for (id, value) in [
