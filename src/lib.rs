@@ -20,6 +20,8 @@ pub mod h3_probe;
 pub mod host;
 mod html;
 #[cfg(feature = "active-probes")]
+mod http_probe;
+#[cfg(feature = "active-probes")]
 mod http_redirect;
 #[cfg(feature = "active-probes")]
 mod hyper_probe;

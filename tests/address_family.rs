@@ -128,6 +128,18 @@ async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<
         )
         .await??;
         assert_eq!(observations[0].status, Some(200), "{}", transport.name);
+        let observed = &observations[0];
+        let dns = observed
+            .dns
+            .as_ref()
+            .expect("both HTTP transports record DNS");
+        assert_eq!(dns.host, "127.0.0.1");
+        assert_eq!(dns.connection_candidates, ["127.0.0.1"]);
+        assert_eq!(observed.selected_endpoint.as_deref(), Some("127.0.0.1"));
+        assert_eq!(
+            dns.routing_snapshot_binding(observed.selected_endpoint.as_deref()),
+            wireprint::RoutingSnapshotBinding::Matched
+        );
         assert!(seen_rx.try_recv().is_ok());
         let targets = [target.clone(), target.clone()];
         let failure = tokio::time::timeout(

@@ -1,14 +1,19 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
 use hickory_resolver::{
     TokioResolver,
     lookup::Lookup,
     proto::rr::{RData, RecordType},
 };
+use hyper_util::client::legacy::connect::dns::Name as HyperName;
 use tokio::time::Instant;
+use tower_service::Service;
 use wreq::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::address_family::AddressFamily;
@@ -57,46 +62,67 @@ impl RecordingResolver {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .latest
-            .get(&normalize_dns_name(host))
+            .get(&host.to_ascii_lowercase())
             .cloned()
+    }
+}
+
+impl RecordingResolver {
+    async fn resolve_host(&self, host: &str) -> io::Result<Vec<SocketAddr>> {
+        // Both HTTP stacks use the same OS getaddrinfo lookup and family
+        // policy. Keep the root dot in the lookup and recording key: relative
+        // and absolute names need not resolve to the same addresses.
+        let resolved = tokio::net::lookup_host((host, 0)).await?;
+        let addrs = self.family.filter(resolved);
+        if addrs.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                format!("no {:?} address resolved for {host}", self.family),
+            ));
+        }
+        let candidates = unique_ips(addrs.iter().map(SocketAddr::ip));
+        let observed_unix_ms = unix_ms();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.sequence = state.sequence.wrapping_add(1);
+        let sequence = state.sequence;
+        let _ = state.latest.insert(
+            host.to_ascii_lowercase(),
+            ConnectionResolution {
+                sequence,
+                observed_unix_ms,
+                candidates,
+            },
+        );
+        drop(state);
+        Ok(addrs)
     }
 }
 
 impl Resolve for RecordingResolver {
     fn resolve(&self, name: Name) -> Resolving {
-        let family = self.family;
-        let state = Arc::clone(&self.state);
+        let resolver = self.clone();
         Box::pin(async move {
-            // Wreq now keeps its GAI resolver private. Use the same OS
-            // getaddrinfo-backed lookup, with port 0 as required by its
-            // public Resolve contract (the connector supplies the port).
-            let resolved = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let addrs = family.filter(resolved);
-            if addrs.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::AddrNotAvailable,
-                    format!("no {family:?} address resolved for {name}"),
-                )
-                .into());
-            }
-            let candidates = unique_ips(addrs.iter().map(SocketAddr::ip));
-            let observed_unix_ms = unix_ms();
-            let mut state = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.sequence = state.sequence.wrapping_add(1);
-            let sequence = state.sequence;
-            let _ = state.latest.insert(
-                normalize_dns_name(name.as_str()),
-                ConnectionResolution {
-                    sequence,
-                    observed_unix_ms,
-                    candidates,
-                },
-            );
-            drop(state);
+            let addrs = resolver.resolve_host(name.as_str()).await?;
             Ok(Box::new(addrs.into_iter()) as Addrs)
         })
+    }
+}
+
+impl Service<HyperName> for RecordingResolver {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = io::Error;
+    type Future = Pin<Box<dyn Future<Output = io::Result<Self::Response>> + Send>>;
+
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: HyperName) -> Self::Future {
+        let resolver = self.clone();
+        Box::pin(async move { Ok(resolver.resolve_host(name.as_str()).await?.into_iter()) })
     }
 }
 
@@ -416,6 +442,40 @@ mod tests {
         let ipv6_addr = ipv6.resolve(Name::from("::1")).await.expect("IPv6 literal");
         assert!(ipv6_addr.into_iter().all(|addr| addr.is_ipv6()));
         assert_eq!(ipv6.latest("::1").expect("recorded").candidates, ["::1"]);
+    }
+
+    #[test]
+    fn connection_resolution_keys_distinguish_absolute_names() {
+        let resolver = RecordingResolver::new(AddressFamily::Auto);
+        let mut state = resolver.state.lock().expect("lock");
+        for (host, candidate) in [
+            ("example.test", "192.0.2.1"),
+            ("example.test.", "192.0.2.2"),
+        ] {
+            let _ = state.latest.insert(
+                host.into(),
+                ConnectionResolution {
+                    sequence: 1,
+                    observed_unix_ms: 1,
+                    candidates: vec![candidate.into()],
+                },
+            );
+        }
+        drop(state);
+        assert_eq!(
+            resolver
+                .latest("EXAMPLE.TEST")
+                .expect("relative")
+                .candidates,
+            ["192.0.2.1"]
+        );
+        assert_eq!(
+            resolver
+                .latest("EXAMPLE.TEST.")
+                .expect("absolute")
+                .candidates,
+            ["192.0.2.2"]
+        );
     }
 
     #[test]
