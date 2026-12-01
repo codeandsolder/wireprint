@@ -1,5 +1,6 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
+use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 
 use crate::address_family::AddressFamily;
@@ -169,6 +170,26 @@ pub struct RoutingContext {
     pub as_name: Option<String>,
     #[serde(default)]
     pub evidence: Vec<String>,
+}
+
+impl RoutingContext {
+    pub(crate) fn canonicalized_for(&self, address: Option<IpAddr>) -> Option<Self> {
+        let prefix = if let Some(prefix) = self.prefix.as_deref() {
+            let net = prefix.parse::<IpNet>().ok()?.trunc();
+            if address.is_some_and(|address| !net.contains(&address)) {
+                return None;
+            }
+            Some(net.to_string())
+        } else {
+            None
+        };
+        Some(Self {
+            prefix,
+            asn: self.asn,
+            as_name: self.as_name.clone(),
+            evidence: self.evidence.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -428,6 +449,45 @@ pub struct Observation {
     pub error: Option<String>,
 }
 
+pub(crate) fn parse_ip_or_socket(value: &str) -> Option<IpAddr> {
+    value
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| value.parse::<SocketAddr>().ok().map(|socket| socket.ip()))
+}
+
+/// IP whose routing context is relevant to the observation. Prefer the
+/// explicitly selected endpoint over the socket peer when both are supplied.
+#[must_use = "the returned address identifies the resource to enrich"]
+pub fn observation_routing_address(observation: &Observation) -> Option<IpAddr> {
+    observation
+        .selected_endpoint
+        .as_deref()
+        .and_then(parse_ip_or_socket)
+        .or_else(|| observation.remote.as_deref().and_then(parse_ip_or_socket))
+}
+
+impl Observation {
+    /// Retain the original snapshot for replay, but never derive endpoint
+    /// context from a snapshot for a different or unidentified resource.
+    fn bound_routing_context(&self) -> Vec<RoutingContext> {
+        let Some(address) = observation_routing_address(self) else {
+            return Vec::new();
+        };
+        let Some(snapshot) = self.routing_context_snapshot.as_ref() else {
+            return Vec::new();
+        };
+        if snapshot.resource.parse::<IpAddr>().ok() != Some(address) {
+            return Vec::new();
+        }
+        snapshot
+            .contexts
+            .iter()
+            .filter_map(|context| context.canonicalized_for(Some(address)))
+            .collect()
+    }
+}
+
 impl From<&Observation> for EndpointEvidence {
     fn from(observation: &Observation) -> Self {
         Self {
@@ -452,10 +512,7 @@ impl From<&Observation> for EndpointEvidence {
                 dns.bound_routing_evidence(observation.selected_endpoint.as_deref())
             }),
             provider_signals: observation.provider_signals.clone(),
-            routing_context: observation
-                .routing_context_snapshot
-                .as_ref()
-                .map_or_default(|snapshot| snapshot.contexts.clone()),
+            routing_context: observation.bound_routing_context(),
         }
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,9 @@ use hickory_resolver::{TokioResolver, lookup::Lookup};
 use ipnet::IpNet;
 use moka::{Expiry, sync::Cache};
 
-use crate::model::{Observation, RoutingContext, RoutingContextSnapshot};
+use crate::model::{
+    Observation, RoutingContext, RoutingContextSnapshot, observation_routing_address,
+};
 use crate::probe_common::unix_ms;
 
 pub const ROUTING_CONTEXT_VERSION: &str = "builtin-routing-context-v2";
@@ -272,24 +274,6 @@ pub async fn enrich_observation(
         return;
     };
     observation.routing_context_snapshot = Some(collector.collect(address).await);
-}
-
-pub fn observation_routing_address(observation: &Observation) -> Option<IpAddr> {
-    if let Some(selected) = observation
-        .selected_endpoint
-        .as_deref()
-        .and_then(parse_ip_or_socket)
-    {
-        return Some(selected);
-    }
-    observation.remote.as_deref().and_then(parse_ip_or_socket)
-}
-
-fn parse_ip_or_socket(value: &str) -> Option<IpAddr> {
-    value
-        .parse::<IpAddr>()
-        .ok()
-        .or_else(|| value.parse::<SocketAddr>().ok().map(|socket| socket.ip()))
 }
 
 fn origin_query_name(address: IpAddr) -> String {
@@ -638,6 +622,7 @@ mod tests {
     #[test]
     fn endpoint_evidence_copies_collected_context_without_scoring_it() {
         let mut observation = blank_observation();
+        observation.selected_endpoint = Some("203.0.113.10".into());
         observation.routing_context_snapshot = Some(RoutingContextSnapshot {
             classifier: ROUTING_CONTEXT_VERSION.into(),
             source: CYMRU_SOURCE.into(),

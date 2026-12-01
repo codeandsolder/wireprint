@@ -144,7 +144,7 @@ Audit whether observed endpoint ASNs are provider-specific in a corpus without t
 wireprint audit-routing-context results.jsonl --min-labeled-hosts 2
 ```
 
-The audit uses only single-candidate endpoint assessments as provider references and counts distinct hostnames rather than requests. It reports ASN→provider collisions, unlabeled/broad-network use, provider→ASN spread, prefixes, vantages and concrete endpoints. `pure_in_sample` means exactly that: the ASN was pure in the supplied sample with enough distinct labeled hosts. It is not an instruction to add an ASN→provider mapping.
+The audit uses only single-candidate endpoint assessments as provider references and counts distinct hostnames rather than requests. Routing snapshots must identify the selected/peer IP, and supplied BGP prefixes must be valid CIDRs containing that IP. Prefixes are canonicalized for counting; the raw captured snapshot remains unchanged. It reports ASN→provider collisions, unlabeled/broad-network use, provider→ASN spread, prefixes, vantages and concrete endpoints. `pure_in_sample` means exactly that: the ASN was pure in the supplied sample with enough distinct labeled hosts. It is not an instruction to add an ASN→provider mapping.
 
 For frozen or externally normalized research corpora, `--samples` accepts JSONL `RoutingAuditSample` rows instead of full `Observation` rows. This keeps historical-format adapters out of the production model.
 

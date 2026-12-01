@@ -3,9 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::fusion::assess_endpoint;
-use crate::model::{EndpointEvidence, Observation, RoutingContext, TerminationState};
+use crate::model::{
+    EndpointEvidence, Observation, RoutingContext, TerminationState, observation_routing_address,
+    parse_ip_or_socket,
+};
 
-pub const ROUTING_CONTEXT_AUDIT_VERSION: &str = "builtin-routing-context-audit-v1";
+pub const ROUTING_CONTEXT_AUDIT_VERSION: &str = "builtin-routing-context-audit-v2";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RoutingAuditSample {
@@ -118,11 +121,15 @@ pub fn samples_from_observations(observations: &[Observation]) -> Vec<RoutingAud
     observations
         .iter()
         .filter_map(|observation| {
-            let contexts = observation
+            if observation
                 .routing_context_snapshot
                 .as_ref()
-                .map_or_default(|snapshot| snapshot.contexts.clone());
-            if contexts.is_empty() {
+                .is_none_or(|snapshot| snapshot.contexts.is_empty())
+            {
+                return None;
+            }
+            let evidence = EndpointEvidence::from(observation);
+            if evidence.routing_context.is_empty() {
                 return None;
             }
 
@@ -130,7 +137,7 @@ pub fn samples_from_observations(observations: &[Observation]) -> Vec<RoutingAud
             // than trusting a serialized assessment from an older classifier.
             // RoutingContext is carried through EndpointEvidence but is not a
             // provider evidence channel, so it cannot label its own audit row.
-            let assessment = assess_endpoint(&EndpointEvidence::from(observation));
+            let assessment = assess_endpoint(&evidence);
             let provider = if assessment.state == TerminationState::SingleCandidate
                 && assessment.candidates.len() == 1
             {
@@ -144,17 +151,15 @@ pub fn samples_from_observations(observations: &[Observation]) -> Vec<RoutingAud
                 .as_deref()
                 .and_then(crate::model::host_from_url)
                 .or_else(|| crate::model::host_from_url(&observation.target))?;
-            let endpoint = observation
-                .selected_endpoint
-                .clone()
-                .or_else(|| observation.remote.clone());
+            let endpoint =
+                observation_routing_address(observation).map(|address| address.to_string());
 
             Some(RoutingAuditSample {
                 host,
                 provider,
                 vantage: observation.vantage.clone(),
                 endpoint,
-                contexts,
+                contexts: evidence.routing_context,
             })
         })
         .collect()
@@ -176,6 +181,13 @@ pub fn audit_routing_samples(
     let mut by_host = BTreeMap::<String, HostBuild>::new();
 
     for sample in samples {
+        // Normalized samples may omit an endpoint, but an explicitly supplied
+        // endpoint must be a real IP and any supplied CIDR must contain it.
+        let address = sample.endpoint.as_deref().and_then(parse_ip_or_socket);
+        if sample.endpoint.is_some() && address.is_none() {
+            continue;
+        }
+        let endpoint = address.map(|address| address.to_string());
         let host_slot = by_host.entry(sample.host.clone()).or_default();
         if let Some(provider) = &sample.provider {
             let _ = host_slot.providers.insert(provider.clone());
@@ -183,12 +195,15 @@ pub fn audit_routing_samples(
         if let Some(vantage) = &sample.vantage {
             let _ = host_slot.vantages.insert(vantage.clone());
         }
-        if let Some(endpoint) = &sample.endpoint {
+        if let Some(endpoint) = &endpoint {
             let _ = host_slot.endpoints.insert(endpoint.clone());
         }
 
         let mut sample_asns = BTreeSet::new();
         for context in &sample.contexts {
+            let Some(context) = context.canonicalized_for(address) else {
+                continue;
+            };
             let Some(asn) = context.asn else {
                 continue;
             };
@@ -205,7 +220,7 @@ pub fn audit_routing_samples(
             if let Some(vantage) = &sample.vantage {
                 let _ = slot.vantages.insert(vantage.clone());
             }
-            if let Some(endpoint) = &sample.endpoint {
+            if let Some(endpoint) = &endpoint {
                 let _ = slot.endpoints.insert(endpoint.clone());
             }
             let _ = host_slot.asns.insert(asn);
@@ -353,7 +368,7 @@ mod tests {
 
     fn context(asn: u32) -> RoutingContext {
         RoutingContext {
-            prefix: Some(format!("192.0.2.0/24-{asn}")),
+            prefix: Some("192.0.2.0/24".into()),
             asn: Some(asn),
             as_name: Some(format!("AS{asn}")),
             evidence: Vec::new(),
@@ -368,6 +383,22 @@ mod tests {
             endpoint: Some("192.0.2.1".into()),
             contexts: vec![context(asn)],
         }
+    }
+
+    #[test]
+    fn normalized_samples_reject_unrelated_and_invalid_prefixes() {
+        let mut sample = sample("a.test", Some("cloudflare"), 13_335);
+        sample.contexts[0].prefix = Some("192.0.2.123/24".into());
+        let mut unrelated = context(54_113);
+        unrelated.prefix = Some("198.51.100.0/24".into());
+        let mut invalid = context(64_500);
+        invalid.prefix = Some("192.0.2.0/33".into());
+        sample.contexts.extend([unrelated, invalid]);
+        let audit = audit_routing_samples(&[sample.clone()], 1);
+        assert_eq!(audit.distinct_asns, 1);
+        assert_eq!(audit.asns[0].prefixes, ["192.0.2.0/24"]);
+        sample.endpoint = Some("not-an-ip".into());
+        assert_eq!(audit_routing_samples(&[sample], 1).distinct_asns, 0);
     }
 
     #[test]

@@ -63,7 +63,7 @@ pub use model::{
     EndpointAssessment, EndpointEvidence, Header, Observation, Outcome, OutcomeKind, PathElement,
     PathElementRole, ProfileSet, ProviderCandidate, ProviderEvidenceChannel, ProviderSignal,
     ProviderSupport, RequestProfile, RoutingContext, RoutingContextSnapshot,
-    RoutingSnapshotBinding, TerminationState,
+    RoutingSnapshotBinding, TerminationState, observation_routing_address,
 };
 pub use normalize::{NORMALIZER_VERSION, normalize_response_template};
 pub use path::{PATH_CLASSIFIER_VERSION, detect_path_elements, detect_path_elements_with_body};
@@ -80,7 +80,6 @@ pub use routing_audit::{
 #[cfg(feature = "active-probes")]
 pub use routing_context::{
     ROUTING_CONTEXT_VERSION, RoutingContextCollector, enrich_observation as enrich_routing_context,
-    observation_routing_address,
 };
 pub use tls::{
     TLS_MORPHOLOGY_VERSION, TlsExtensionShape, TlsHandshakeMessageShape, TlsMorphologyMatch,
