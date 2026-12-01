@@ -199,3 +199,5 @@ address flag is no longer sufficient. Older raw DNS snapshots without separate
 answer lineage provide no DNS termination votes, rather than trusting
 their old merged CNAME chain.
 matched when its routing evidence is known to describe that endpoint.
+
+`builtin-routing-v18` uses one canonical, cycle-safe CNAME graph for live capture and replay. Reachable aliases retain their own participation claims; disconnected aliases do not participate. Saved peer-linked ancestry must agree with the unique graph chain and the corresponding address-family answer. Broad Azure edge and Front Door aliases remain distinct in raw snapshot classification; endpoint fusion v5 refines the broad DNS-only candidate only when both namespaces have evidence bound to the same selected peer. Independent A/AAAA answers cannot transfer attribution.

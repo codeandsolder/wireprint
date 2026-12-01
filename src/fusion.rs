@@ -5,7 +5,7 @@ use crate::model::{
     ProviderEvidenceChannel, ProviderSupport, TerminationState,
 };
 
-pub const ENDPOINT_FUSION_VERSION: &str = "builtin-endpoint-v4";
+pub const ENDPOINT_FUSION_VERSION: &str = "builtin-endpoint-v5";
 
 impl ProviderEvidenceChannel {
     const fn originates_termination(self) -> bool {
@@ -36,13 +36,13 @@ fn push_path_element(target: &mut Vec<PathElement>, incoming: &PathElement) {
     target.push(incoming.clone());
 }
 
-fn add_signal(
-    candidates: &mut BTreeMap<String, CandidateBuilder>,
-    provider: &str,
+fn add_signal<'a>(
+    candidates: &mut BTreeMap<&'a str, CandidateBuilder>,
+    provider: &'a str,
     channel: ProviderEvidenceChannel,
     evidence: impl IntoIterator<Item = String>,
 ) {
-    let slot = candidates.entry(provider.to_owned()).or_default();
+    let slot = candidates.entry(provider).or_default();
     if channel.originates_termination() {
         let _ = slot.originating.insert(channel);
     } else {
@@ -51,10 +51,10 @@ fn add_signal(
     slot.evidence.extend(evidence);
 }
 
-fn add_routing_elements(
-    candidates: &mut BTreeMap<String, CandidateBuilder>,
+fn add_routing_elements<'a>(
+    candidates: &mut BTreeMap<&'a str, CandidateBuilder>,
     path_elements: &mut Vec<PathElement>,
-    evidence: &EndpointEvidence,
+    evidence: &'a EndpointEvidence,
 ) {
     for element in &evidence.routing_elements {
         push_path_element(path_elements, element);
@@ -63,9 +63,9 @@ fn add_routing_elements(
                 .evidence
                 .iter()
                 .filter(|token| evidence.routing_bound_evidence.contains(*token))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !bound.is_empty() {
+                .cloned();
+            let mut bound = bound.peekable();
+            if bound.peek().is_some() {
                 add_signal(
                     candidates,
                     &element.product,
@@ -77,6 +77,27 @@ fn add_routing_elements(
     }
 }
 
+fn refine_azure_candidate(candidates: &mut BTreeMap<&str, CandidateBuilder>) {
+    // A broad Azure edge namespace can refine to Front Door only when
+    // both claims have independent peer-bound DNS evidence. Never transfer
+    // a matching A record's broad claim to a divergent AAAA alias.
+    if candidates.get("azure-front-door").is_some_and(|specific| {
+        specific
+            .originating
+            .contains(&ProviderEvidenceChannel::RoutingDns)
+    }) && candidates.get("azure-cloud-edge").is_some_and(|family| {
+        family.originating.len() == 1
+            && family
+                .originating
+                .contains(&ProviderEvidenceChannel::RoutingDns)
+            && family.corroborating.is_empty()
+    }) && let Some(family) = candidates.remove("azure-cloud-edge")
+        && let Some(specific) = candidates.get_mut("azure-front-door")
+    {
+        specific.evidence.extend(family.evidence);
+    }
+}
+
 /// Fuse one concrete endpoint/vantage observation without inventing hop order.
 ///
 /// Response metadata, provider-managed DNS names and H2/H3 provider-family signals
@@ -85,7 +106,7 @@ fn add_routing_elements(
 /// and are preserved verbatim rather than being promoted into outer providers.
 #[must_use = "the assessment is returned rather than stored"]
 pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
-    let mut candidates = BTreeMap::<String, CandidateBuilder>::new();
+    let mut candidates = BTreeMap::<&str, CandidateBuilder>::new();
     let mut path_elements = Vec::new();
 
     for element in &evidence.response_elements {
@@ -102,16 +123,15 @@ pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
 
     add_routing_elements(&mut candidates, &mut path_elements, evidence);
 
-    let mut deferred = Vec::new();
     for signal in &evidence.provider_signals {
         if signal.channel == ProviderEvidenceChannel::RoutingDns {
             let bound = signal
                 .evidence
                 .iter()
                 .filter(|token| evidence.routing_bound_evidence.contains(*token))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !bound.is_empty() {
+                .cloned();
+            let mut bound = bound.peekable();
+            if bound.peek().is_some() {
                 add_signal(&mut candidates, &signal.provider, signal.channel, bound);
             }
             continue;
@@ -123,14 +143,16 @@ pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
                 signal.channel,
                 signal.evidence.clone(),
             );
-        } else {
-            deferred.push(signal.clone());
         }
     }
 
     let mut unanchored = Vec::new();
-    for signal in deferred {
-        if candidates.contains_key(&signal.provider) {
+    for signal in evidence
+        .provider_signals
+        .iter()
+        .filter(|signal| !signal.channel.originates_termination())
+    {
+        if candidates.contains_key(signal.provider.as_str()) {
             add_signal(
                 &mut candidates,
                 &signal.provider,
@@ -138,28 +160,27 @@ pub fn assess_endpoint(evidence: &EndpointEvidence) -> EndpointAssessment {
                 signal.evidence.clone(),
             );
         } else {
-            unanchored.push(signal);
+            unanchored.push(signal.clone());
         }
     }
 
+    refine_azure_candidate(&mut candidates);
+
     let candidates = candidates
         .into_iter()
-        .filter_map(|(provider, built)| {
-            if built.originating.is_empty() {
-                return None;
-            }
+        .map(|(provider, built)| {
             let support = if built.originating.len() + built.corroborating.len() >= 2 {
                 ProviderSupport::CrossChannelCorroborated
             } else {
                 ProviderSupport::OriginatingEvidence
             };
-            Some(ProviderCandidate {
-                provider,
+            ProviderCandidate {
+                provider: provider.to_owned(),
                 support,
                 originating_channels: built.originating.into_iter().collect(),
                 corroborating_channels: built.corroborating.into_iter().collect(),
                 evidence: built.evidence.into_iter().collect(),
-            })
+            }
         })
         .collect::<Vec<_>>();
 

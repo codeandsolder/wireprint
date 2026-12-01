@@ -11,6 +11,7 @@ pub mod cf_ray;
 pub mod classify;
 #[cfg(feature = "active-probes")]
 pub mod dns;
+mod dns_graph;
 pub mod fusion;
 pub mod h2;
 pub mod h3;

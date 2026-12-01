@@ -1,10 +1,7 @@
+use crate::dns_graph::{CnameGraph, normalize_dns_name};
 use crate::model::{DnsProvenance, PathElement, PathElementRole};
 
-pub const ROUTING_CLASSIFIER_VERSION: &str = "builtin-routing-v17";
-
-fn normalize_name(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
-}
+pub const ROUTING_CLASSIFIER_VERSION: &str = "builtin-routing-v18";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoutingNameSource {
@@ -22,7 +19,10 @@ impl RoutingNameSource {
 }
 
 fn matches_suffix(host: &str, suffix: &str) -> bool {
-    host == suffix || host.ends_with(&format!(".{suffix}"))
+    host == suffix
+        || host
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 fn labels(host: &str) -> Vec<&str> {
@@ -510,21 +510,29 @@ fn add(elements: &mut Vec<PathElement>, role: PathElementRole, product: &str, ev
 /// steering service participates without proving it terminates the observed TLS
 /// connection. Absence of one of these aliases is not negative evidence because
 /// flattened/alias records can hide the provider-managed name from the client.
+#[must_use = "the detected routing evidence is returned rather than stored"]
+pub fn detect_routing_elements(host: &str, cname_chain: &[String]) -> Vec<PathElement> {
+    let mut elements = classify_names(host, cname_chain.iter().map(String::as_str));
+    refine_edge_provider_family(&mut elements, "azure-cloud-edge", "azure-front-door");
+    elements
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "routing namespace recognition is an ordered audit table kept contiguous for reviewability"
 )]
-#[must_use = "the detected routing evidence is returned rather than stored"]
-pub fn detect_routing_elements(host: &str, cname_chain: &[String]) -> Vec<PathElement> {
+fn classify_names<'a>(
+    host: &'a str,
+    cname_targets: impl IntoIterator<Item = &'a str>,
+) -> Vec<PathElement> {
     let mut elements = Vec::new();
-
     let names = std::iter::once((host, RoutingNameSource::RequestedHost)).chain(
-        cname_chain
-            .iter()
-            .map(|cname| (cname.as_str(), RoutingNameSource::CnameTarget)),
+        cname_targets
+            .into_iter()
+            .map(|cname| (cname, RoutingNameSource::CnameTarget)),
     );
     for (raw, source) in names {
-        let host = normalize_name(raw);
+        let host = normalize_dns_name(raw);
         if host.is_empty() {
             continue;
         }
@@ -984,45 +992,23 @@ pub fn detect_routing_elements(host: &str, cname_chain: &[String]) -> Vec<PathEl
         }
     }
 
-    refine_edge_provider_family(&mut elements, "azure-cloud-edge", "azure-front-door");
     elements
 }
 
-/// Preserve every *reachable* CNAME target from either independent DNS query.
-/// Disconnected RRs are kept in the raw query but cannot claim routing participation.
+/// Preserve every reachable CNAME target from independent DNS answers.
+///
+/// Keep broad and specific claims distinct until endpoint fusion can establish
+/// that both are bound to the selected peer, not merely present in the union.
 #[must_use = "the detected routing evidence is returned rather than stored"]
 pub fn detect_routing_snapshot_elements(dns: &DnsProvenance) -> Vec<PathElement> {
     use std::collections::HashSet;
 
-    let mut elements = detect_routing_elements(&dns.host, &[]);
-    for answer in &dns.routing_answers {
-        let mut frontier = vec![dns.host.clone()];
-        let mut visited = HashSet::new();
-        while let Some(owner) = frontier.pop() {
-            if !visited.insert(owner.clone()) {
-                continue;
-            }
-            for link in answer.cname_links.iter().filter(|link| link.owner == owner) {
-                frontier.push(link.target.clone());
-                for incoming in
-                    detect_routing_elements(&dns.host, std::slice::from_ref(&link.target))
-                {
-                    if let Some(existing) = elements.iter_mut().find(|existing| {
-                        existing.role == incoming.role
-                            && existing.product == incoming.product
-                            && existing.classifier == incoming.classifier
-                    }) {
-                        for evidence in incoming.evidence {
-                            if !existing.evidence.contains(&evidence) {
-                                existing.evidence.push(evidence);
-                            }
-                        }
-                    } else {
-                        elements.push(incoming);
-                    }
-                }
-            }
-        }
-    }
-    elements
+    let mut seen = HashSet::new();
+    let names = dns
+        .routing_answers
+        .iter()
+        .flat_map(|answer| CnameGraph::new(&answer.cname_links).reachable(&dns.host))
+        .filter(|name| seen.insert(name.clone()))
+        .collect::<Vec<_>>();
+    classify_names(&dns.host, names.iter().map(String::as_str))
 }

@@ -14,10 +14,9 @@ use crate::{
     classify_response,
     fusion::assess_endpoint,
     h2::{H2ServerPreface, H2Setting, classify_h2_preface},
-    model::{EndpointEvidence, Header, Observation, ProviderEvidenceChannel},
+    model::{EndpointEvidence, Header, Observation},
     normalize::{NORMALIZER_VERSION, normalize_response_template},
     path::detect_path_elements_with_body,
-    routing::detect_routing_snapshot_elements,
 };
 
 /// Extract the peer's actual HTTP/2 preface from Wreq connection metadata.
@@ -91,16 +90,7 @@ pub fn classify_observation(
     observation.path_elements =
         detect_path_elements_with_body(&observation.response_headers, path_body);
     observation.cf_ray_provenance = detect_cf_ray_provenance(&observation.response_headers);
-    observation.routing_elements = observation
-        .dns
-        .as_ref()
-        .map_or_default(detect_routing_snapshot_elements);
-    observation.provider_signals.retain(|signal| {
-        matches!(
-            signal.channel,
-            ProviderEvidenceChannel::ResponseMetadata | ProviderEvidenceChannel::RoutingDns
-        )
-    });
+    observation.routing_elements = observation.current_routing_elements();
     observation.body_prefix = None;
     observation.body_captured_bytes = None;
     observation.body_prefix_sha256 = None;
