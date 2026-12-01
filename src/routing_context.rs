@@ -152,7 +152,7 @@ impl RoutingContextCollector {
                         }
                     }
                     Err(error) => {
-                        partial_errors.push(format!("parse origin TXT {raw:?}: {error:#}"))
+                        partial_errors.push(format!("parse origin TXT {raw:?}: {error:#}"));
                     }
                 }
             }
