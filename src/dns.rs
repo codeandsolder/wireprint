@@ -96,6 +96,7 @@ impl RecordingResolver {
                 candidates,
             },
         );
+        drop(state);
         Ok(addrs)
     }
 }
