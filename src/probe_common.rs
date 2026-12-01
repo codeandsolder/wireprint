@@ -15,7 +15,7 @@ use tokio::net::ToSocketAddrs;
 use tokio::time::Instant;
 
 use crate::address_family::AddressFamily;
-use crate::body::permits_response_body;
+use crate::body::{BodyPrefix, has_content_coding, permits_response_body};
 use crate::cf_ray::detect_cf_ray_provenance;
 use crate::classify_response;
 use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
@@ -23,7 +23,7 @@ use crate::model::{
     CfRayProvenance, DnsProvenance, Header, Observation, Outcome, PathElement, url_host,
 };
 pub use crate::passive::finalize_observation;
-use crate::passive::{BodyEvidence, body_evidence, opaque_body_evidence};
+use crate::passive::{BodyEvidence, body_evidence};
 use crate::path::detect_path_elements_with_body;
 
 pub fn unix_ms() -> u128 {
@@ -306,14 +306,15 @@ pub async fn capture_classified_response<R: AsyncBufRead + Send + 'static>(
             truncated: false,
         }
     };
-    let evidence = if permits_response_body(status) {
-        body_evidence(&headers, &captured.body)
+    let prefix = if permits_response_body(status) && !has_content_coding(&headers) {
+        BodyPrefix::Decoded(&captured.body)
     } else {
-        opaque_body_evidence(&captured.body)
+        BodyPrefix::Opaque(&captured.body)
     };
+    let evidence = body_evidence(&headers, prefix);
     ClassifiedResponse {
-        outcome: classify_response(status, &headers, &captured.body),
-        path_elements: detect_path_elements_with_body(&headers, &captured.body),
+        outcome: classify_response(status, &headers, prefix.decoded_bytes()),
+        path_elements: detect_path_elements_with_body(&headers, prefix.decoded_bytes()),
         cf_ray_provenance: detect_cf_ray_provenance(&headers),
         evidence,
         captured_bytes: captured.body.len(),

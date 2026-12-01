@@ -349,6 +349,9 @@ fn corpus_document_gate(status: u16, lower: &str) -> Option<Outcome> {
     None
 }
 
+/// Classify a decoded captured body prefix. The original response headers
+/// may still describe wire content codings, as in browser archives. For
+/// opaque bytes supply an empty body; header action evidence remains valid.
 #[must_use = "the response classification is returned rather than stored"]
 pub fn classify_response(status: u16, headers: &[Header], body: &[u8]) -> Outcome {
     let body = if permits_response_body(status) {

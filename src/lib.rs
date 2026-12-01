@@ -40,6 +40,7 @@ pub mod tls_probe;
 pub use wireprint_transport as transport;
 
 pub use address_family::AddressFamily;
+pub use body::BodyPrefix;
 pub use cf_ray::{CF_RAY_PROVENANCE_VERSION, detect_cf_ray_provenance};
 pub use classify::{OUTCOME_CLASSIFIER_VERSION, classify_response};
 #[cfg(feature = "active-probes")]

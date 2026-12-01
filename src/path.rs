@@ -1841,7 +1841,7 @@ pub fn detect_path_elements(headers: &[Header]) -> Vec<PathElement> {
 ///
 /// Unlike the header-only scanner, this additionally recognizes Anubis
 /// challenge pages from the two script tags authored by Anubis itself.
-/// Only the first 64 KiB is inspected. HTTP/3's header-only observer should
+/// The body must be decoded; only the first 64 KiB is inspected. HTTP/3's header-only observer should
 /// continue to use `detect_path_elements`.
 #[must_use = "the detected path evidence is returned rather than stored"]
 pub fn detect_path_elements_with_body(headers: &[Header], body: &[u8]) -> Vec<PathElement> {

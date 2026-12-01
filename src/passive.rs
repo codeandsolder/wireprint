@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    body::{is_textual_response, permits_response_body},
+    body::{BodyPrefix, is_textual_response, permits_response_body},
     cf_ray::detect_cf_ray_provenance,
     classify_response,
     fusion::assess_endpoint,
@@ -49,10 +49,10 @@ pub fn h2_from_wreq_response(response: &wreq::Response) -> Option<H2ServerPrefac
 /// The caller owns body capture and
 /// decides whether to persist raw body bytes separately. This function clears
 /// any previously stored raw body prefix. Repeated calls replace derived
-/// evidence rather than append duplicate provider signals. Remaining content
-/// codings must be removed from the supplied headers only when the caller
-/// actually decoded them. A replacement prefix does not carry a truncation
-/// flag, so any previous `body_truncated` value is cleared.
+/// evidence rather than append duplicate provider signals. The caller specifies
+/// whether the supplied prefix is decoded or opaque; original wire headers
+/// remain intact. A replacement prefix does not carry a truncation flag, so
+/// any previous `body_truncated` value is cleared.
 ///
 /// # Errors
 ///
@@ -60,7 +60,7 @@ pub fn h2_from_wreq_response(response: &wreq::Response) -> Option<H2ServerPrefac
 /// transport-parameter records or settings cannot be reclassified.
 pub fn classify_observation(
     observation: &mut Observation,
-    body_prefix: Option<&[u8]>,
+    body_prefix: Option<BodyPrefix<'_>>,
 ) -> anyhow::Result<()> {
     let h3 = observation
         .h3_server_fingerprint
@@ -76,7 +76,7 @@ pub fn classify_observation(
         .tls_server_morphology
         .as_ref()
         .map(crate::tls::reclassify);
-    let body = body_prefix.unwrap_or_default();
+    let body = body_prefix.map_or(&[][..], BodyPrefix::decoded_bytes);
     observation.outcome = observation
         .status
         .map(|status| classify_response(status, &observation.response_headers, body));
@@ -113,11 +113,11 @@ pub fn classify_observation(
             .status
             .is_some_and(|status| !permits_response_body(status))
         {
-            opaque_body_evidence(body)
+            opaque_body_evidence(body.bytes())
         } else {
             body_evidence_impl(&observation.response_headers, body, false)
         };
-        observation.body_captured_bytes = Some(body.len());
+        observation.body_captured_bytes = Some(body.bytes().len());
         observation.body_prefix_sha256 = Some(evidence.sha256);
         observation.body_template_sha256 = evidence.template_sha256;
         observation.body_template_normalizer = evidence.template_normalizer;
@@ -139,11 +139,18 @@ pub struct BodyEvidence {
 
 /// Hash and normalize the already observed body prefix.
 #[must_use = "the returned evidence describes the captured bytes"]
-pub fn body_evidence(headers: &[Header], body: &[u8]) -> BodyEvidence {
+pub fn body_evidence(headers: &[Header], body: BodyPrefix<'_>) -> BodyEvidence {
     body_evidence_impl(headers, body, true)
 }
 
-fn body_evidence_impl(headers: &[Header], body: &[u8], retain_prefix: bool) -> BodyEvidence {
+fn body_evidence_impl(
+    headers: &[Header],
+    body: BodyPrefix<'_>,
+    retain_prefix: bool,
+) -> BodyEvidence {
+    let BodyPrefix::Decoded(body) = body else {
+        return opaque_body_evidence(body.bytes());
+    };
     if !is_textual_response(headers, body) {
         return opaque_body_evidence(body);
     }

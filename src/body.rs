@@ -47,17 +47,6 @@ fn textual_type(kind: &str, subtype: &str) -> bool {
 }
 
 fn media(headers: &[Header]) -> Media {
-    // A non-identity coding still present in the metadata means the bytes
-    // have not been established as the decoded representation.
-    if header_values(headers, "content-encoding")
-        .flat_map(|value| value.split(','))
-        .any(|coding| {
-            let coding = coding.trim();
-            !coding.is_empty() && !coding.eq_ignore_ascii_case("identity")
-        })
-    {
-        return Media::Opaque;
-    }
     let mut types = header_values(headers, "content-type");
     let Some(first) = types.next() else {
         return Media::Unspecified;
@@ -76,6 +65,44 @@ fn media(headers: &[Header]) -> Media {
         return Media::Opaque;
     }
     Media::Text
+}
+
+/// Captured bytes and their representation state. Original response headers
+/// can describe a compressed wire representation even if a browser supplied
+/// decoded bytes; the capture owner, not those headers, knows the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyPrefix<'a> {
+    /// Content codings have already been decoded (or were absent).
+    Decoded(&'a [u8]),
+    /// Still encoded or otherwise not established as decoded bytes.
+    Opaque(&'a [u8]),
+}
+
+impl<'a> BodyPrefix<'a> {
+    #[must_use]
+    pub const fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Decoded(bytes) | Self::Opaque(bytes) => bytes,
+        }
+    }
+
+    #[must_use]
+    pub const fn decoded_bytes(self) -> &'a [u8] {
+        match self {
+            Self::Decoded(bytes) => bytes,
+            Self::Opaque(_) => &[],
+        }
+    }
+}
+
+#[cfg(feature = "active-probes")]
+pub fn has_content_coding(headers: &[Header]) -> bool {
+    header_values(headers, "content-encoding")
+        .flat_map(|value| value.split(','))
+        .any(|coding| {
+            let coding = coding.trim();
+            !coding.is_empty() && !coding.eq_ignore_ascii_case("identity")
+        })
 }
 
 pub const fn permits_response_body(status: u16) -> bool {
@@ -145,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_types_and_remaining_codings_are_opaque() {
+    fn ambiguous_types_and_explicit_representation_state() {
         let html = header("Content-Type", "text/html");
         let body = b"<html>";
         let equivalent = [
@@ -155,9 +182,13 @@ mod tests {
         assert_eq!(semantic_body(&equivalent, body), body);
         let conflicting = [html.clone(), header("content-type", "text/plain")];
         assert!(semantic_body(&conflicting, body).is_empty());
-        let encoded = [html.clone(), header("Content-Encoding", "identity, gzip")];
-        assert!(semantic_body(&encoded, body).is_empty());
-        assert!(!is_textual_response(&encoded, body));
+        let encoded_headers = [html.clone(), header("Content-Encoding", "identity, gzip")];
+        // An archived browser can retain the original coding header after
+        // decoding. Representation state is explicit, never guessed.
+        assert_eq!(semantic_body(&encoded_headers, body), body);
+        assert!(is_textual_response(&encoded_headers, body));
+        assert!(BodyPrefix::Opaque(body).decoded_bytes().is_empty());
+        assert_eq!(BodyPrefix::Decoded(body).decoded_bytes(), body);
         let identity = [html, header("Content-Encoding", "IDENTITY")];
         assert_eq!(semantic_body(&identity, body), body);
         assert!(is_textual_response(&identity, body));

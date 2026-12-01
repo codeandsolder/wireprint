@@ -1,4 +1,4 @@
-use wireprint::{Header, Observation, passive::classify_observation};
+use wireprint::{BodyPrefix, Header, Observation, passive::classify_observation};
 
 #[test]
 fn passive_classification_reuses_real_evidence_without_new_requests() -> anyhow::Result<()> {
@@ -18,7 +18,7 @@ fn passive_classification_reuses_real_evidence_without_new_requests() -> anyhow:
         },
     ];
     let body = b"<html>challenge</html>";
-    classify_observation(&mut observation, Some(body))?;
+    classify_observation(&mut observation, Some(BodyPrefix::Decoded(body)))?;
     assert_eq!(
         observation.outcome.as_ref().map(|outcome| &outcome.kind),
         Some(&wireprint::OutcomeKind::Challenge)
@@ -31,7 +31,7 @@ fn passive_classification_reuses_real_evidence_without_new_requests() -> anyhow:
     assert_eq!(observation.remote, peer_before);
     assert_eq!(serde_json::to_value(&observation.dns)?, dns_before);
     let first = serde_json::to_value(&observation)?;
-    classify_observation(&mut observation, Some(body))?;
+    classify_observation(&mut observation, Some(BodyPrefix::Decoded(body)))?;
     assert_eq!(serde_json::to_value(&observation)?, first);
     Ok(())
 }
@@ -211,13 +211,14 @@ fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::R
     let mut observation: Observation =
         serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
     let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
-    for (status, headers) in [
+    for (status, headers, opaque) in [
         (
             200,
             vec![Header {
                 name: "Content-Type".into(),
                 value: "image/png; filename=html".into(),
             }],
+            false,
         ),
         (
             200,
@@ -231,6 +232,7 @@ fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::R
                     value: "text/html".into(),
                 },
             ],
+            true,
         ),
         (
             204,
@@ -238,12 +240,18 @@ fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::R
                 name: "Content-Type".into(),
                 value: "text/html".into(),
             }],
+            false,
         ),
     ] {
         observation.status = Some(status);
         observation.response_headers = headers;
         observation.body_truncated = Some(true);
-        classify_observation(&mut observation, Some(body))?;
+        let prefix = if opaque {
+            BodyPrefix::Opaque(body)
+        } else {
+            BodyPrefix::Decoded(body)
+        };
+        classify_observation(&mut observation, Some(prefix))?;
         assert_eq!(
             observation.outcome.as_ref().map(|outcome| &outcome.kind),
             Some(&wireprint::OutcomeKind::ContentLike)
@@ -259,5 +267,32 @@ fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::R
         assert!(observation.body_template_sha256.is_none());
         assert!(observation.body_truncated.is_none());
     }
+    Ok(())
+}
+
+#[test]
+fn decoded_browser_capture_keeps_original_wire_coding_headers() -> anyhow::Result<()> {
+    let mut observation: Observation =
+        serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
+    let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
+    observation.status = Some(200);
+    observation.response_headers = vec![
+        Header {
+            name: "Content-Encoding".into(),
+            value: "gzip".into(),
+        },
+        Header {
+            name: "Content-Type".into(),
+            value: "text/html".into(),
+        },
+    ];
+    let original = observation.response_headers.clone();
+    classify_observation(&mut observation, Some(BodyPrefix::Decoded(body)))?;
+    assert_eq!(
+        observation.outcome.as_ref().map(|outcome| &outcome.kind),
+        Some(&wireprint::OutcomeKind::Challenge)
+    );
+    assert!(observation.body_template_sha256.is_some());
+    assert_eq!(observation.response_headers, original);
     Ok(())
 }
