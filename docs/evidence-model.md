@@ -26,7 +26,7 @@ A useful request observation has at least these axes:
 - Missing evidence is unknown, not negative evidence.
 - Historical provider evidence cannot resurrect a provider into the current set; it may only corroborate a provider that has fresh originating evidence.
 - Host aggregation recomputes the current endpoint fusion assessment from raw saved observations; it does not trust a stale serialized endpoint assessment from an older classifier.
-- Repeated requests are observations, not votes. Independent support is keyed by channel, protocol, vantage, endpoint and time bucket.
+- Repeated requests are observations, not votes. Independent support is keyed by channel, protocol, vantage, endpoint IP and time bucket. Host fusion v5 canonicalizes endpoint IPs (including socket-peer fallback and equivalent IPv6 spellings) and counts each provider/channel at most once per raw assessment; duplicate serialized claims do not inflate raw support counts.
 - Multi-provider/path-split state is preserved rather than collapsed to a numeric winner.
 - ASN/prefix ownership describes the concrete selected/peer network context only. It does not originate or corroborate provider identity; hostname-wide DNS candidates must not be substituted for the actual serving endpoint.
 - `pure_in_sample` routing-audit output is a corpus statistic, not a provider-mapping recommendation. Repeated requests do not improve ASN purity; distinct hostnames are the audit unit.
