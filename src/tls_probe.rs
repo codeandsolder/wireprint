@@ -62,7 +62,7 @@ pub async fn probe_tls(target: &str, config: &TlsProbeConfig) -> Result<Observat
     };
     let (result, dns) = tokio::join!(
         tokio::task::spawn_blocking(move || observe_tls(blocking)),
-        resolved.capture_dns(),
+        resolved.capture_dns(None),
     );
     let result = result.context("join TLS observer")??;
     let routing_elements = detect_routing_snapshot_elements(&dns);
@@ -109,7 +109,7 @@ pub async fn probe_tls(target: &str, config: &TlsProbeConfig) -> Result<Observat
         error: None,
     };
     if let Some(collector) = config.routing_context_collector.as_ref() {
-        enrich_routing_context(&mut observation, collector).await;
+        enrich_routing_context(&mut observation, collector, None).await;
     }
     observation.endpoint_assessment = Some(assess_endpoint(&EndpointEvidence::from(&observation)));
     Ok(observation)

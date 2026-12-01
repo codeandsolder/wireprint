@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use hickory_resolver::{TokioResolver, lookup::Lookup};
+use hickory_resolver::{TokioResolver, lookup::Lookup, proto::rr::RecordType};
 use ipnet::IpNet;
 use moka::{Expiry, sync::Cache};
+use tokio::time::Instant as TokioInstant;
 
+use crate::dns::bounded_dns_lookup;
 use crate::model::{
     Observation, RoutingContext, RoutingContextSnapshot, observation_routing_address,
 };
@@ -103,7 +105,13 @@ impl RoutingContextCollector {
     ///
     /// A snapshot is returned even on lookup failure so a routing-context
     /// enrichment outage cannot turn the target probe itself into a failure.
-    pub async fn collect(&self, address: IpAddr) -> RoutingContextSnapshot {
+    /// The optional absolute deadline bounds the total network enrichment
+    /// budget, retaining origin evidence if ASN-name lookups run out of time.
+    pub async fn collect(
+        &self,
+        address: IpAddr,
+        deadline: Option<TokioInstant>,
+    ) -> RoutingContextSnapshot {
         if let Some(cached) = self.cache.get(&address) {
             let mut snapshot = cached.value;
             snapshot.lookup_reused = true;
@@ -111,7 +119,10 @@ impl RoutingContextCollector {
         }
 
         let observed_unix_ms = unix_ms();
-        match self.collect_uncached(address, observed_unix_ms).await {
+        match self
+            .collect_uncached(address, observed_unix_ms, deadline)
+            .await
+        {
             Ok(snapshot) => {
                 // Incomplete lookups must be retried, not cached as successful.
                 if snapshot.value.error.is_none() {
@@ -135,9 +146,10 @@ impl RoutingContextCollector {
         &self,
         address: IpAddr,
         observed_unix_ms: u128,
+        deadline: Option<TokioInstant>,
     ) -> Result<Expiring<RoutingContextSnapshot>> {
         let query_name = origin_query_name(address);
-        let lookup = self.lookup(&query_name).await?;
+        let lookup = self.lookup(&query_name, deadline).await?;
 
         let mut valid_until = lookup.valid_until();
         let mut partial_errors = Vec::new();
@@ -168,7 +180,7 @@ impl RoutingContextCollector {
 
         let mut contexts = Vec::with_capacity(unique.len());
         for ((_prefix, asn), origin) in unique {
-            let as_name = match self.as_name(asn).await {
+            let as_name = match self.as_name(asn, deadline).await {
                 Ok(name) => {
                     valid_until = valid_until.min(name.valid_until);
                     name.value
@@ -217,7 +229,7 @@ impl RoutingContextCollector {
         })
     }
 
-    async fn lookup(&self, query: &str) -> Result<Lookup> {
+    async fn lookup(&self, query: &str, deadline: Option<TokioInstant>) -> Result<Lookup> {
         let resolver = self.resolver.as_ref().with_context(|| {
             format!(
                 "Team Cymru resolver unavailable: {}",
@@ -228,19 +240,23 @@ impl RoutingContextCollector {
         })?;
         // These are service-owned fully qualified names, not search suffix candidates.
         let name = format!("{query}.");
-        tokio::time::timeout(resolver.options().timeout, resolver.txt_lookup(name))
+        bounded_dns_lookup(resolver, &name, RecordType::TXT, deadline)
             .await
-            .with_context(|| format!("Team Cymru lookup {query} timed out"))?
+            .map_err(anyhow::Error::msg)
             .with_context(|| format!("Team Cymru lookup {query}"))
     }
 
-    async fn as_name(&self, asn: u32) -> Result<Expiring<Option<String>>> {
+    async fn as_name(
+        &self,
+        asn: u32,
+        deadline: Option<TokioInstant>,
+    ) -> Result<Expiring<Option<String>>> {
         if let Some(cached) = self.as_name_cache.get(&asn) {
             return Ok(cached);
         }
 
         let query_name = format!("AS{asn}.{CYMRU_ASN_ZONE}");
-        let lookup = self.lookup(&query_name).await?;
+        let lookup = self.lookup(&query_name, deadline).await?;
         let mut errors = Vec::new();
         for record in lookup.answers() {
             if let hickory_resolver::proto::rr::RData::TXT(txt) = &record.data {
@@ -269,11 +285,12 @@ impl RoutingContextCollector {
 pub async fn enrich_observation(
     observation: &mut Observation,
     collector: &RoutingContextCollector,
+    deadline: Option<TokioInstant>,
 ) {
     let Some(address) = observation_routing_address(observation) else {
         return;
     };
-    observation.routing_context_snapshot = Some(collector.collect(address).await);
+    observation.routing_context_snapshot = Some(collector.collect(address, deadline).await);
 }
 
 fn origin_query_name(address: IpAddr) -> String {
@@ -595,7 +612,7 @@ mod tests {
             },
         );
 
-        let reused = collector.collect(address).await;
+        let reused = collector.collect(address, None).await;
         assert!(reused.lookup_reused);
         assert_eq!(reused.observed_unix_ms, 123);
         assert_eq!(reused.contexts, snapshot.contexts);
@@ -611,7 +628,7 @@ mod tests {
         };
         let address = "203.0.113.10".parse().unwrap();
         for _ in 0..2 {
-            let snapshot = collector.collect(address).await;
+            let snapshot = collector.collect(address, None).await;
             assert!(snapshot.error.is_some());
             assert!(!snapshot.lookup_reused);
             assert!(snapshot.contexts.is_empty());

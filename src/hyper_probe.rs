@@ -341,7 +341,7 @@ async fn finalize_response(
         error: captured.error,
     };
     if let Some(collector) = routing_context_collector {
-        enrich_routing_context(&mut observation, collector).await;
+        enrich_routing_context(&mut observation, collector, None).await;
     }
     finalize_observation(observation)
 }
