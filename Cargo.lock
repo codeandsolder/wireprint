@@ -830,6 +830,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "html5gum"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12d29324a6ba370667998f63c6dd2b2511e2297f07e827f69026684907adc3b5"
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2355,6 +2361,7 @@ dependencies = [
  "foreign-types",
  "futures-util",
  "hickory-resolver",
+ "html5gum",
  "http-body-util",
  "hyper",
  "hyper-rustls",

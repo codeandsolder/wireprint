@@ -1,6 +1,6 @@
 use crate::model::{Header, PathElement, PathElementRole, header_values};
 
-pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v14";
+pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v15";
 
 fn has_header(headers: &[Header], name: &str) -> bool {
     header_values(headers, name).next().is_some()
@@ -317,27 +317,33 @@ fn looks_like_variti_ccr(value: &str) -> bool {
 // is not enough to identify an active challenge. The scan is bounded even if
 // the caller supplies an unusually large response body.
 pub(crate) fn has_anubis_challenge_scripts(body: &[u8]) -> bool {
-    use std::sync::OnceLock;
+    use crate::html::{attribute, document_tokens};
+    use html5gum::Token;
 
-    use regex::Regex;
-
-    static SCRIPT: OnceLock<Option<Regex>> = OnceLock::new();
-    let Some(script) = SCRIPT.get_or_init(|| {
-        Regex::new(
-            r#"(?is)<script\b[^>]{0,1024}\bid\s*=\s*["'](anubis_version|anubis_challenge)["'][^>]*>"#,
-        )
-        .ok()
-    }) else {
-        return false;
-    };
+    // Numeric references may encode the ID itself. Named references cannot
+    // encode the letters in "anubis"; otherwise avoid tokenizing normal pages.
+    static CANDIDATE: std::sync::LazyLock<Option<regex::bytes::Regex>> =
+        std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?i-u)anubis|&#").ok());
     let limit = body.len().min(64 * 1024);
-    let text = String::from_utf8_lossy(&body[..limit]);
+    let body = &body[..limit];
+    if !CANDIDATE
+        .as_ref()
+        .is_some_and(|candidate| candidate.is_match(body))
+    {
+        return false;
+    }
     let mut version = false;
     let mut challenge = false;
-    for captures in script.captures_iter(&text) {
-        match captures.get(1).map(|id| id.as_str()) {
-            Some(id) if id.eq_ignore_ascii_case("anubis_version") => version = true,
-            Some(id) if id.eq_ignore_ascii_case("anubis_challenge") => challenge = true,
+    for token in document_tokens(body) {
+        let Token::StartTag(tag) = token else {
+            continue;
+        };
+        if tag.name.as_slice() != b"script" || attribute(&tag, b"src").is_some() {
+            continue;
+        }
+        match attribute(&tag, b"id") {
+            Some(id) if id.eq_ignore_ascii_case(b"anubis_version") => version = true,
+            Some(id) if id.eq_ignore_ascii_case(b"anubis_challenge") => challenge = true,
             _ => {}
         }
         if version && challenge {
