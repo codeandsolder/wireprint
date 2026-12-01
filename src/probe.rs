@@ -13,10 +13,11 @@ use crate::dns::{
 };
 use crate::h2::provider_signals as h2_provider_signals;
 use crate::model::{
-    DnsProvenance, Header, Observation, PathElement, RequestProfile, host_from_url,
+    DnsProvenance, Header, Observation, PathElement, RequestProfile, lookup_host_from_url,
 };
 use crate::probe_common::{
-    capture_classified_response, family_bind_address, finalize_observation, unix_ms,
+    capture_classified_response, emit_probe_batch, family_bind_address, finalize_observation,
+    unix_ms,
 };
 use crate::routing::detect_routing_snapshot_elements;
 use crate::routing_context::{
@@ -56,7 +57,7 @@ pub async fn probe_batch(
     transport: &TransportProfile,
     targets: &[String],
     config: &ProbeConfig,
-    mut emit: impl FnMut(Observation) -> Result<()>,
+    emit: impl FnMut(Observation) -> Result<()>,
 ) -> Result<()> {
     if matches!(
         transport.implementation.as_ref(),
@@ -91,13 +92,13 @@ pub async fn probe_batch(
         transport,
         config,
     };
-    for (index, target) in targets.iter().enumerate() {
-        if index > 0 && !config.delay.is_zero() {
-            tokio::time::sleep(config.delay).await;
-        }
-        emit(probe_one(&context, target).await)?;
-    }
-    Ok(())
+    emit_probe_batch(
+        targets,
+        config.delay,
+        async |target| probe_one(&context, target).await,
+        emit,
+    )
+    .await
 }
 
 struct WreqProbeContext<'a> {
@@ -123,7 +124,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
     let started = Instant::now();
     let observed_unix_ms = unix_ms();
     let resolver_cursor = connection_resolver.cursor();
-    let target_host = host_from_url(target);
+    let target_host = lookup_host_from_url(target);
 
     let routing_future = async {
         match target_host.as_deref() {
@@ -196,7 +197,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         h2_server_preface,
         captured,
     } = response;
-    let final_host = host_from_url(&final_uri).or_else(|| target_host.clone());
+    let final_host = lookup_host_from_url(&final_uri).or_else(|| target_host.clone());
     let remote = remote_addr.map(|value| value.to_string());
     let provider_signals = h2_server_preface
         .as_ref()

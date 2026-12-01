@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, BufReader};
 use tokio::net::ToSocketAddrs;
@@ -17,7 +17,10 @@ use tokio::time::Instant;
 use crate::address_family::AddressFamily;
 use crate::cf_ray::detect_cf_ray_provenance;
 use crate::classify_response;
-use crate::model::{CfRayProvenance, Header, Outcome, PathElement};
+use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
+use crate::model::{
+    CfRayProvenance, DnsProvenance, Header, Observation, Outcome, PathElement, url_host,
+};
 pub use crate::passive::finalize_observation;
 use crate::passive::{BodyEvidence, body_evidence, opaque_body_evidence};
 use crate::path::detect_path_elements_with_body;
@@ -63,6 +66,67 @@ pub async fn resolve_candidates(
         }
     }
     Ok(out)
+}
+
+pub(crate) async fn emit_probe_batch(
+    targets: &[String],
+    delay: Duration,
+    probe: impl AsyncFn(&str) -> Observation,
+    mut emit: impl FnMut(Observation) -> Result<()>,
+) -> Result<()> {
+    for (index, target) in targets.iter().enumerate() {
+        if index > 0 && !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        emit(probe(target).await)?;
+    }
+    Ok(())
+}
+
+pub(crate) struct ResolvedHttpsTarget {
+    pub(crate) url: url::Url,
+    pub(crate) host: String,
+    pub(crate) peer: SocketAddr,
+    candidates: Vec<SocketAddr>,
+    resolution_unix_ms: u128,
+}
+
+impl ResolvedHttpsTarget {
+    pub(crate) async fn capture_dns(&self) -> DnsProvenance {
+        let routing = RoutingDnsSnapshotter::new().capture(&self.host).await;
+        DnsProvenance {
+            classifier: DNS_CAPTURE_VERSION.into(),
+            host: self.host.trim_end_matches('.').to_ascii_lowercase(),
+            connection_candidates: unique_ips(self.candidates.iter().map(SocketAddr::ip)),
+            connection_resolution_unix_ms: Some(self.resolution_unix_ms),
+            connection_resolution_reused: false,
+            routing_answers: routing.answers,
+            routing_snapshot_unix_ms: Some(routing.observed_unix_ms),
+            routing_snapshot_error: routing.error,
+        }
+    }
+}
+
+pub(crate) async fn resolve_https_target(
+    target: &str,
+    family: AddressFamily,
+) -> Result<ResolvedHttpsTarget> {
+    let url = url::Url::parse(target).with_context(|| format!("parse target {target}"))?;
+    if url.scheme() != "https" {
+        bail!("target must use https: {target}");
+    }
+    let host = url_host(&url).context("target has no hostname")?;
+    let port = url.port_or_known_default().context("target has no port")?;
+    let resolution_unix_ms = unix_ms();
+    let candidates = resolve_candidates((&*host, port), family).await?;
+    let peer = *candidates.first().context("no matching address resolved")?;
+    Ok(ResolvedHttpsTarget {
+        url,
+        host,
+        peer,
+        candidates,
+        resolution_unix_ms,
+    })
 }
 
 pub struct CapturedBody {
@@ -290,7 +354,7 @@ mod tests {
         ] {
             let mut headers = vec![];
             let captured = capture_body(
-                BufReader::new(std::io::Cursor::new(b"abcd".to_vec())),
+                BufReader::new(io::Cursor::new(b"abcd".to_vec())),
                 &mut headers,
                 limit,
                 None,
@@ -316,7 +380,7 @@ mod tests {
             header("Content-Type", "text/plain"),
         ];
         let captured = capture_body(
-            BufReader::new(std::io::Cursor::new(gzip)),
+            BufReader::new(io::Cursor::new(gzip)),
             &mut headers,
             16,
             Some(25),
@@ -353,7 +417,7 @@ mod tests {
             ],
         ] {
             let captured = capture_body(
-                BufReader::new(std::io::Cursor::new(encoded.clone())),
+                BufReader::new(io::Cursor::new(encoded.clone())),
                 &mut headers,
                 64,
                 None,
@@ -383,7 +447,7 @@ mod tests {
         ] {
             let body = b"_cf_chl_opt /cdn-cgi/challenge-platform/";
             let response = capture_classified_response(
-                BufReader::new(std::io::Cursor::new(body)),
+                BufReader::new(io::Cursor::new(body)),
                 headers.clone(),
                 128,
                 None,

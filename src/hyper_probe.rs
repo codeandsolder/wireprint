@@ -31,7 +31,8 @@ use crate::address_family::AddressFamily;
 use crate::model::{Header, Observation, RequestProfile};
 use crate::probe::ProbeConfig;
 use crate::probe_common::{
-    capture_classified_response, family_bind_address, finalize_observation, unix_ms,
+    capture_classified_response, emit_probe_batch, family_bind_address, finalize_observation,
+    unix_ms,
 };
 use crate::routing_context::enrich_observation as enrich_routing_context;
 use crate::transport::{HyperRustlsProfileKind, TransportImplementation, TransportProfile};
@@ -76,7 +77,7 @@ pub async fn probe_batch_hyper_rustls(
     transport: &TransportProfile,
     targets: &[String],
     config: &ProbeConfig,
-    mut emit: impl FnMut(Observation) -> Result<()>,
+    emit: impl FnMut(Observation) -> Result<()>,
 ) -> Result<()> {
     match transport.implementation.as_ref() {
         Some(TransportImplementation::HyperRustls {
@@ -112,13 +113,13 @@ pub async fn probe_batch_hyper_rustls(
         transport,
         config,
     };
-    for (index, target) in targets.iter().enumerate() {
-        if index > 0 && !config.delay.is_zero() {
-            tokio::time::sleep(config.delay).await;
-        }
-        emit(probe_one(&context, target).await)?;
-    }
-    Ok(())
+    emit_probe_batch(
+        targets,
+        config.delay,
+        async |target| probe_one(&context, target).await,
+        emit,
+    )
+    .await
 }
 
 struct NativeProbeContext<'a> {

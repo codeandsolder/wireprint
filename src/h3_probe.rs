@@ -4,16 +4,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use quiche::h3::NameValue;
 use tokio::net::UdpSocket;
-use url::Url;
 
 use crate::address_family::AddressFamily;
 use crate::cf_ray::detect_cf_ray_provenance;
-use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
 use crate::fusion::assess_endpoint;
 use crate::h3::{H3ServerFingerprint, H3Setting, classify_h3_quic, provider_signals};
 use crate::model::{DnsProvenance, EndpointEvidence, Header, Observation};
 use crate::path::detect_path_elements;
-use crate::probe_common::{resolve_candidates, unique_ips, unix_ms};
+use crate::probe_common::{ResolvedHttpsTarget, resolve_https_target, unix_ms};
 use crate::routing::detect_routing_snapshot_elements;
 use crate::routing_context::{
     RoutingContextCollector, enrich_observation as enrich_routing_context,
@@ -56,12 +54,46 @@ pub async fn probe_h3(target: &str, config: &H3ProbeConfig) -> Result<Observatio
 async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observation> {
     let observed_unix_ms = unix_ms();
     let started = Instant::now();
-    let url = Url::parse(target).with_context(|| format!("parse H3 target {target}"))?;
-    if url.scheme() != "https" {
-        bail!("H3 target must use https: {target}");
+    let resolved = resolve_https_target(target, config.family).await?;
+    let wire = observe_h3(&resolved, started, config.timeout);
+    let (wire, dns) = tokio::join!(wire, resolved.capture_dns());
+    let wire = wire?;
+    let routing_elements = detect_routing_snapshot_elements(&dns);
+    let mut observation = success_observation(H3ObservationParts {
+        target,
+        observed_unix_ms,
+        elapsed: wire.elapsed,
+        config,
+        selected_peer: resolved.peer,
+        actual_peer: Some(resolved.peer),
+        dns,
+        routing_elements,
+        status: wire.status,
+        response_headers: wire.response_headers,
+        fingerprint: wire.fingerprint,
+    });
+    if let Some(collector) = config.routing_context_collector.as_ref() {
+        enrich_routing_context(&mut observation, collector).await;
     }
-    let host = crate::model::url_host(&url).context("H3 target has no hostname")?;
-    let port = url.port_or_known_default().unwrap_or(443);
+    observation.endpoint_assessment = Some(assess_endpoint(&EndpointEvidence::from(&observation)));
+    Ok(observation)
+}
+
+struct H3WireObservation {
+    elapsed: Duration,
+    status: Option<u16>,
+    response_headers: Vec<Header>,
+    fingerprint: H3ServerFingerprint,
+}
+
+async fn observe_h3(
+    resolved: &ResolvedHttpsTarget,
+    started: Instant,
+    timeout: Duration,
+) -> Result<H3WireObservation> {
+    let url = &resolved.url;
+    let host = &resolved.host;
+    let peer = resolved.peer;
     let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
     let mut path = if url.path().is_empty() {
         "/".to_owned()
@@ -72,26 +104,6 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
         path.push('?');
         path.push_str(query);
     }
-
-    let resolution_unix_ms = unix_ms();
-    let candidates = resolve_candidates((&*host, port), config.family).await?;
-    let peer = *candidates
-        .first()
-        .context("no matching UDP address resolved")?;
-    let connection_candidates = unique_ips(candidates.iter().map(SocketAddr::ip));
-
-    let routing = RoutingDnsSnapshotter::new().capture(&host).await;
-    let dns = DnsProvenance {
-        classifier: DNS_CAPTURE_VERSION.into(),
-        host: host.trim_end_matches('.').to_ascii_lowercase(),
-        connection_candidates,
-        connection_resolution_unix_ms: Some(resolution_unix_ms),
-        connection_resolution_reused: false,
-        routing_answers: routing.answers,
-        routing_snapshot_unix_ms: Some(routing.observed_unix_ms),
-        routing_snapshot_error: routing.error,
-    };
-    let routing_elements = detect_routing_snapshot_elements(&dns);
 
     let bind = match peer {
         SocketAddr::V4(_) => "0.0.0.0:0",
@@ -107,7 +119,7 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
     let mut scid_bytes = [0u8; quiche::MAX_CONN_ID_LEN];
     btls::rand::rand_bytes(&mut scid_bytes)?;
     let scid = quiche::ConnectionId::from_ref(&scid_bytes);
-    let mut conn = quiche::connect(Some(&host), &scid, local, peer, &mut quic_config)?;
+    let mut conn = quiche::connect(Some(host), &scid, local, peer, &mut quic_config)?;
     let h3_config = quiche::h3::Config::new();
     let mut h3 = None;
     let mut request_stream_id = None;
@@ -118,7 +130,7 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
 
     flush_quic(&socket, &mut conn, &mut outgoing).await?;
 
-    while started.elapsed() < config.timeout {
+    while started.elapsed() < timeout {
         if conn.is_closed() {
             let error = conn.local_error().or_else(|| conn.peer_error());
             bail!("QUIC connection closed before final H3 response: {error:?}");
@@ -147,7 +159,7 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
             loop {
                 match h3_conn.poll(&mut conn) {
                     Ok((stream, quiche::h3::Event::Headers { list, .. })) => {
-                        if Some(stream) != request_stream_id {
+                        if Some(stream) != request_stream_id || response_headers.is_some() {
                             continue;
                         }
                         let headers = h3_headers(&list);
@@ -164,8 +176,10 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
                     }
                     Ok((_stream, quiche::h3::Event::Data)) => {}
                     Ok((_stream, quiche::h3::Event::Finished)) => {}
-                    Ok((_stream, quiche::h3::Event::Reset(error))) => {
-                        bail!("H3 request reset by peer: {error}");
+                    Ok((stream, quiche::h3::Event::Reset(error))) => {
+                        if Some(stream) == request_stream_id && response_headers.is_none() {
+                            bail!("H3 request reset by peer: {error}");
+                        }
                     }
                     Ok((_id, quiche::h3::Event::GoAway)) => {}
                     Ok((_id, quiche::h3::Event::PriorityUpdate)) => {}
@@ -175,11 +189,11 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
             }
         }
 
-        if response_headers.is_some() {
-            let settings = h3
-                .as_ref()
-                .and_then(quiche::h3::Connection::peer_settings_raw)
-                .context("peer H3 SETTINGS were not observed")?;
+        if let Some(settings) = h3
+            .as_ref()
+            .and_then(quiche::h3::Connection::peer_settings_raw)
+            && let Some(headers) = response_headers.take()
+        {
             let raw_transport_parameters = conn
                 .peer_transport_params_wire()
                 .context("peer QUIC transport parameters were not captured")?;
@@ -198,25 +212,12 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
                     .collect(),
                 raw_transport_parameters,
             )?;
-            let mut observation = success_observation(H3ObservationParts {
-                target,
-                observed_unix_ms,
+            return Ok(H3WireObservation {
                 elapsed: started.elapsed(),
-                config,
-                selected_peer: peer,
-                actual_peer: Some(peer),
-                dns,
-                routing_elements,
                 status,
-                response_headers: response_headers.unwrap_or_default(),
+                response_headers: headers,
                 fingerprint,
             });
-            if let Some(collector) = config.routing_context_collector.as_ref() {
-                enrich_routing_context(&mut observation, collector).await;
-            }
-            observation.endpoint_assessment =
-                Some(assess_endpoint(&EndpointEvidence::from(&observation)));
-            return Ok(observation);
         }
 
         let timeout = conn.timeout().unwrap_or(Duration::from_millis(50));
@@ -237,7 +238,7 @@ async fn probe_h3_inner(target: &str, config: &H3ProbeConfig) -> Result<Observat
         flush_quic(&socket, &mut conn, &mut outgoing).await?;
     }
 
-    bail!("H3 probe timed out after {} ms", config.timeout.as_millis())
+    bail!("H3 probe timed out after {} ms", timeout.as_millis())
 }
 
 struct H3ObservationParts<'a> {

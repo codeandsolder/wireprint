@@ -17,9 +17,14 @@ pub(crate) fn url_host(url: &url::Url) -> Option<String> {
     })
 }
 
+/// Socket/DNS host as supplied by the URI, including a terminal DNS root dot.
+pub(crate) fn lookup_host_from_url(value: &str) -> Option<String> {
+    url_host(&url::Url::parse(value).ok()?)
+}
+
 /// Canonical identity for evidence grouping, independent of URI syntax.
 pub(crate) fn host_from_url(value: &str) -> Option<String> {
-    let mut host = url_host(&url::Url::parse(value).ok()?)?;
+    let mut host = lookup_host_from_url(value)?;
     host.truncate(host.trim_end_matches('.').len());
     host.make_ascii_lowercase();
     Some(host)

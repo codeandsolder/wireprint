@@ -2,15 +2,13 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use btls::ssl::{SslConnector, SslMethod, SslVersion};
-use url::Url;
 
 use crate::address_family::AddressFamily;
-use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
 use crate::fusion::assess_endpoint;
-use crate::model::{DnsProvenance, EndpointEvidence, Observation};
-use crate::probe_common::{resolve_candidates, unique_ips, unix_ms};
+use crate::model::{EndpointEvidence, Observation};
+use crate::probe_common::{resolve_https_target, unix_ms};
 use crate::routing::detect_routing_snapshot_elements;
 use crate::routing_context::{
     RoutingContextCollector, enrich_observation as enrich_routing_context,
@@ -52,44 +50,22 @@ impl Default for TlsProbeConfig {
 pub async fn probe_tls(target: &str, config: &TlsProbeConfig) -> Result<Observation> {
     let observed_unix_ms = unix_ms();
     let started = Instant::now();
-    let url = Url::parse(target).with_context(|| format!("parse TLS target {target}"))?;
-    if url.scheme() != "https" {
-        bail!("TLS target must use https: {target}");
-    }
-    let host = crate::model::url_host(&url).context("TLS target has no hostname")?;
-    let port = url.port_or_known_default().unwrap_or(443);
-
-    let resolution_unix_ms = unix_ms();
-    let candidates = resolve_candidates((&*host, port), config.family).await?;
-    let selected_peer = *candidates
-        .first()
-        .context("no matching TCP address resolved")?;
-    let connection_candidates = unique_ips(candidates.iter().map(SocketAddr::ip));
-
-    let routing = RoutingDnsSnapshotter::new().capture(&host).await;
-    let dns = DnsProvenance {
-        classifier: DNS_CAPTURE_VERSION.into(),
-        host: host.trim_end_matches('.').to_ascii_lowercase(),
-        connection_candidates,
-        connection_resolution_unix_ms: Some(resolution_unix_ms),
-        connection_resolution_reused: false,
-        routing_answers: routing.answers,
-        routing_snapshot_unix_ms: Some(routing.observed_unix_ms),
-        routing_snapshot_error: routing.error,
-    };
-    let routing_elements = detect_routing_snapshot_elements(&dns);
-
+    let resolved = resolve_https_target(target, config.family).await?;
+    let selected_peer = resolved.peer;
     let blocking = BlockingTlsConfig {
-        host,
+        host: resolved.host.clone(),
         selected_peer,
         handshake_timeout: config.handshake_timeout,
         post_handshake_window: config.post_handshake_window,
         groups: config.groups.clone(),
         profile: profile_name(config),
     };
-    let result = tokio::task::spawn_blocking(move || observe_tls(blocking))
-        .await
-        .context("join TLS observer")??;
+    let (result, dns) = tokio::join!(
+        tokio::task::spawn_blocking(move || observe_tls(blocking)),
+        resolved.capture_dns(),
+    );
+    let result = result.context("join TLS observer")??;
+    let routing_elements = detect_routing_snapshot_elements(&dns);
 
     let provider_signals = provider_signals(&result.morphology);
     let mut observation = Observation {
