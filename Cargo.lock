@@ -2359,6 +2359,8 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
+ "ipnet",
+ "moka",
  "pretty_assertions",
  "quiche",
  "regex",

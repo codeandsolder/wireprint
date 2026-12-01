@@ -12,7 +12,7 @@ resolver = "3"
 
 [features]
 default = ["active-probes"]
-active-probes = ["dep:async-compression", "dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:rustls", "dep:tokio-util", "dep:tower-service", "dep:quiche", "dep:futures-util", "dep:hickory-resolver", "dep:tokio", "wreq/stream"]
+active-probes = ["dep:async-compression", "dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:rustls", "dep:tokio-util", "dep:tower-service", "dep:quiche", "dep:futures-util", "dep:hickory-resolver", "dep:ipnet", "dep:moka", "dep:tokio", "wreq/stream"]
 
 [[bin]]
 name = "wireprint"
@@ -39,6 +39,8 @@ quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", rev = "de9f
 clap = { version = "4.5", features = ["derive"] }
 futures-util = { version = "0.3", optional = true }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"], optional = true }
+ipnet = { version = "2", optional = true }
+moka = { version = "0.12", default-features = false, features = ["sync"], optional = true }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
