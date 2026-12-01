@@ -300,7 +300,7 @@ async fn send_request(
         transport.implementation,
         Some(TransportImplementation::Builtin { .. })
     );
-    let (response, final_url) = follow_http_redirects(
+    let (response, destination) = follow_http_redirects(
         target,
         context.config.max_redirects,
         deadline,
@@ -336,7 +336,7 @@ async fn send_request(
 
     let status = response.status().as_u16();
     let http_version = format!("{:?}", response.version());
-    let final_uri = final_url.to_string();
+    let final_uri = destination.to_string();
     let remote_addr = response.remote_addr();
     let content_length = response.content_length();
     let h2_server_preface = crate::passive::h2_from_wreq_response(&response);
