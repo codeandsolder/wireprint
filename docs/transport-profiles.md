@@ -88,7 +88,7 @@ Every emitted observation snapshots the complete transport profile used for that
 - JA4_R `t13d1011h2_00ff,1301,1302,1303,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0017,0023,002b,002d,0033_0503,0403,0807,0806,0805,0804,0601,0501,0401`;
 - H2 `2:0;4:2097152;5:16384;6:16384|5177345|0|m,s,a,p`.
 
-The backend is deliberately one layer below reqwest because reqwest 0.12.28 injects `Accept: */*` as a client default. Raw Hyper with the same rustls/H2 family produced the same transport fingerprints while emitting no application headers beyond HTTP/2 pseudo-headers, preserving Wireprint's RequestProfile/TransportProfile separation. The native backend implements response decompression and redirect following itself; sensitive request headers are not forwarded after a cross-origin redirect.
+The backend is deliberately one layer below reqwest because reqwest 0.12.28 injects `Accept: */*` as a client default. Raw Hyper with the same rustls/H2 family produced the same transport fingerprints while emitting no application headers beyond HTTP/2 pseudo-headers, preserving Wireprint's RequestProfile/TransportProfile separation. Both HTTP backends use the same response-decoding and explicit redirect policy. Redirects are disabled by default so transport comparisons observe the same requested endpoint; opt in with `--max-redirects`. Origin-bound headers are not forwarded after a cross-origin redirect, and followed hops are recorded separately from the declared request profile.
 
 The reconstruction proves compatibility with the measured reqwest/rustls-family transport. It does **not** authenticate OpenAI or prove that any arbitrary sender using the profile is GPTBot. Keep the passive observation and runnable reconstruction as separate provenance objects.
 

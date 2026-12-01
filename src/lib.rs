@@ -17,6 +17,8 @@ pub mod h3;
 pub mod h3_probe;
 pub mod host;
 #[cfg(feature = "active-probes")]
+mod http_redirect;
+#[cfg(feature = "active-probes")]
 mod hyper_probe;
 pub mod model;
 pub mod normalize;
@@ -62,7 +64,7 @@ pub use model::{
     CfRayHeaderValue, CfRayProvenance, CfRayRelation, DnsCnameLink, DnsProvenance, DnsRouteAnswer,
     EndpointAssessment, EndpointEvidence, Header, Observation, Outcome, OutcomeKind, PathElement,
     PathElementRole, ProfileSet, ProviderCandidate, ProviderEvidenceChannel, ProviderSignal,
-    ProviderSupport, RequestProfile, RoutingContext, RoutingContextSnapshot,
+    ProviderSupport, RedirectHop, RequestProfile, RoutingContext, RoutingContextSnapshot,
     RoutingSnapshotBinding, TerminationState, observation_routing_address,
 };
 pub use normalize::{NORMALIZER_VERSION, normalize_response_template};

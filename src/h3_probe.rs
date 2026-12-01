@@ -331,6 +331,7 @@ fn success_observation(parts: H3ObservationParts<'_>) -> Observation {
         http_version: Some("HTTP/3".into()),
         transport_protocol: Some("HTTP/3".into()),
         final_uri: Some(parts.target.to_owned()),
+        redirect_chain: Vec::new(),
         remote: parts.actual_peer.map(|peer| peer.ip().to_string()),
         selected_endpoint: Some(parts.selected_peer.ip().to_string()),
         dns: Some(parts.dns),

@@ -74,6 +74,9 @@ struct ProbeArgs {
     body_bytes: usize,
     #[arg(long, default_value_t = 250)]
     delay_ms: u64,
+    /// Follow at most this many redirects (default: observe the original response).
+    #[arg(long, default_value_t = 0)]
+    max_redirects: usize,
     /// Select only addresses of this family for actual TCP connections.
     #[arg(long, value_enum, default_value_t = AddressFamily::Auto)]
     family: AddressFamily,
@@ -108,6 +111,9 @@ struct MatrixArgs {
     body_bytes: usize,
     #[arg(long, default_value_t = 250)]
     delay_ms: u64,
+    /// Follow at most this many redirects (default: observe the original response).
+    #[arg(long, default_value_t = 0)]
+    max_redirects: usize,
     /// Select only addresses of this family for actual TCP connections.
     #[arg(long, value_enum, default_value_t = AddressFamily::Auto)]
     family: AddressFamily,
@@ -259,6 +265,7 @@ async fn run_probe(args: ProbeArgs) -> Result<()> {
     let config = ProbeConfig {
         body_bytes: args.body_bytes,
         delay: Duration::from_millis(args.delay_ms),
+        max_redirects: args.max_redirects,
         address_family: args.family,
         vantage: args.vantage,
         routing_context_collector: args.routing_context.then(RoutingContextCollector::new),
@@ -398,6 +405,7 @@ async fn run_matrix(args: MatrixArgs) -> Result<()> {
     let config = ProbeConfig {
         body_bytes: args.body_bytes,
         delay: Duration::from_millis(args.delay_ms),
+        max_redirects: args.max_redirects,
         address_family: args.family,
         vantage: args.vantage.clone(),
         routing_context_collector: args.routing_context.then(RoutingContextCollector::new),
