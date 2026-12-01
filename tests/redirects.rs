@@ -43,7 +43,7 @@ fn has_header(request: &str, name: &str, value: &str) -> bool {
 
 async fn check_redirects(transport: &TransportProfile, limit: usize) -> Result<()> {
     let a = TcpListener::bind("127.0.0.1:0").await?;
-    let b = TcpListener::bind("127.0.0.1:0").await?;
+    let b = TcpListener::bind("127.0.0.2:0").await?;
     let a_addr = a.local_addr()?;
     let b_addr = b.local_addr()?;
     let target = format!("http://{a_addr}/start");
@@ -109,6 +109,18 @@ async fn check_redirects(transport: &TransportProfile, limit: usize) -> Result<(
     );
     assert_eq!(observation.status, Some(if limit == 3 { 200 } else { 302 }));
     assert_eq!(observation.request_profile_headers, profile.headers);
+    let dns = observation.dns.as_ref().expect("HTTP DNS provenance");
+    let expected_peer = if limit == 2 { "127.0.0.2" } else { "127.0.0.1" };
+    assert_eq!(dns.host, expected_peer);
+    assert_eq!(dns.connection_candidates, [expected_peer]);
+    assert_eq!(
+        observation.selected_endpoint.as_deref(),
+        Some(expected_peer)
+    );
+    assert_eq!(
+        dns.routing_snapshot_binding(observation.selected_endpoint.as_deref()),
+        wireprint::RoutingSnapshotBinding::Matched
+    );
     for request in a_requests.iter().take(2) {
         assert!(has_header(request, "host", "profile.test"), "{request}");
         assert!(
@@ -164,7 +176,7 @@ async fn both_http_backends_share_redirect_policy_and_origin_bound_headers() -> 
         },
     ];
     for transport in transports {
-        for limit in [0, 1, 3] {
+        for limit in [0, 1, 2, 3] {
             check_redirects(&transport, limit).await?;
         }
     }
