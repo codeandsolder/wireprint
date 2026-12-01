@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::fusion::assess_endpoint;
 use crate::model::{EndpointAssessment, EndpointEvidence, Observation, ProviderEvidenceChannel};
 
-pub const HOST_FUSION_VERSION: &str = "builtin-host-v4";
+pub const HOST_FUSION_VERSION: &str = "builtin-host-v5";
 pub const DEFAULT_HOST_FRESHNESS_WINDOW_MS: u128 = 6 * 60 * 60 * 1000;
 pub const DEFAULT_SUPPORT_BUCKET_MS: u128 = 60 * 60 * 1000;
 
@@ -124,12 +125,12 @@ impl Default for HostAggregationConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct SupportGroupKey {
-    provider: String,
+struct SupportGroupKey<'a> {
+    provider: &'a str,
     channel: ProviderEvidenceChannel,
-    protocol: Option<String>,
-    vantage: Option<String>,
-    endpoint: Option<String>,
+    protocol: Option<&'a str>,
+    vantage: Option<&'a str>,
+    endpoint: Option<IpAddr>,
     bucket_start_unix_ms: Option<u128>,
 }
 
@@ -141,16 +142,16 @@ struct SupportGroupBuilder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct RouteGroupKey {
-    protocol: Option<String>,
-    vantage: Option<String>,
-    endpoint: Option<String>,
+struct RouteGroupKey<'a> {
+    protocol: Option<&'a str>,
+    vantage: Option<&'a str>,
+    endpoint: Option<IpAddr>,
     bucket_start_unix_ms: Option<u128>,
 }
 
 #[derive(Debug, Default)]
-struct RouteGroupBuilder {
-    providers: BTreeSet<String>,
+struct RouteGroupBuilder<'a> {
+    providers: BTreeSet<&'a str>,
     raw_observations: usize,
     first_observed_unix_ms: Option<u128>,
     last_observed_unix_ms: Option<u128>,
@@ -164,7 +165,7 @@ struct MembershipBuilder {
     historical_corroborating_channels: BTreeSet<ProviderEvidenceChannel>,
     current_protocols: BTreeSet<String>,
     current_vantages: BTreeSet<String>,
-    current_endpoints: BTreeSet<String>,
+    current_endpoints: BTreeSet<IpAddr>,
     first_observed_unix_ms: Option<u128>,
     last_observed_unix_ms: Option<u128>,
 }
@@ -177,11 +178,17 @@ fn update_time_range(first: &mut Option<u128>, last: &mut Option<u128>, value: O
     *last = Some(last.map_or(value, |current| current.max(value)));
 }
 
-fn endpoint(assessment: &EndpointAssessment) -> Option<String> {
+fn endpoint(assessment: &EndpointAssessment) -> Option<IpAddr> {
     assessment
         .selected_endpoint
-        .clone()
-        .or_else(|| assessment.actual_peer.clone())
+        .as_deref()
+        .and_then(crate::model::parse_ip_or_socket)
+        .or_else(|| {
+            assessment
+                .actual_peer
+                .as_deref()
+                .and_then(crate::model::parse_ip_or_socket)
+        })
 }
 
 fn bucket_start(value: Option<u128>, bucket_ms: u128) -> Option<u128> {
@@ -244,47 +251,58 @@ fn collect_support_groups<'a>(
     bucket_ms: u128,
     unanchored_allowed: &BTreeSet<String>,
 ) -> Vec<HostSupportGroup> {
-    let mut groups = BTreeMap::<SupportGroupKey, SupportGroupBuilder>::new();
+    let mut groups = BTreeMap::<SupportGroupKey<'a>, SupportGroupBuilder>::new();
     for assessment in assessments {
         let endpoint = endpoint(assessment);
+        // A provider/channel can appear in more than one serialized claim,
+        // but the raw observation contributes once to that support group.
+        let mut channels = BTreeSet::new();
         for candidate in &assessment.candidates {
-            let channels = candidate
-                .originating_channels
-                .iter()
-                .chain(candidate.corroborating_channels.iter());
-            for channel in channels {
-                add_support_group(
-                    &mut groups,
-                    &candidate.provider,
-                    *channel,
-                    assessment,
-                    endpoint.clone(),
-                    bucket_ms,
-                );
-            }
+            channels.extend(
+                candidate
+                    .originating_channels
+                    .iter()
+                    .chain(&candidate.corroborating_channels)
+                    .map(|channel| (candidate.provider.as_str(), *channel)),
+            );
         }
-        for signal in &assessment.unanchored_corroborating_signals {
-            if unanchored_allowed.contains(&signal.provider) {
-                add_support_group(
-                    &mut groups,
-                    &signal.provider,
-                    signal.channel,
-                    assessment,
-                    endpoint.clone(),
-                    bucket_ms,
-                );
-            }
+        channels.extend(
+            assessment
+                .unanchored_corroborating_signals
+                .iter()
+                .filter(|signal| {
+                    signal.channel == ProviderEvidenceChannel::TlsMorphology
+                        && unanchored_allowed.contains(&signal.provider)
+                })
+                .map(|signal| (signal.provider.as_str(), signal.channel)),
+        );
+        for (provider, channel) in channels {
+            let key = SupportGroupKey {
+                provider,
+                channel,
+                protocol: assessment.protocol.as_deref(),
+                vantage: assessment.vantage.as_deref(),
+                endpoint,
+                bucket_start_unix_ms: bucket_start(assessment.observed_unix_ms, bucket_ms),
+            };
+            let slot = groups.entry(key).or_default();
+            slot.raw_observations += 1;
+            update_time_range(
+                &mut slot.first_observed_unix_ms,
+                &mut slot.last_observed_unix_ms,
+                assessment.observed_unix_ms,
+            );
         }
     }
 
     groups
         .into_iter()
         .map(|(key, built)| HostSupportGroup {
-            provider: key.provider,
+            provider: key.provider.to_owned(),
             channel: key.channel,
-            protocol: key.protocol,
-            vantage: key.vantage,
-            endpoint: key.endpoint,
+            protocol: key.protocol.map(str::to_owned),
+            vantage: key.vantage.map(str::to_owned),
+            endpoint: key.endpoint.map(|ip| ip.to_string()),
             bucket_start_unix_ms: key.bucket_start_unix_ms,
             raw_observations: built.raw_observations,
             first_observed_unix_ms: built.first_observed_unix_ms,
@@ -293,43 +311,18 @@ fn collect_support_groups<'a>(
         .collect()
 }
 
-fn add_support_group(
-    groups: &mut BTreeMap<SupportGroupKey, SupportGroupBuilder>,
-    provider: &str,
-    channel: ProviderEvidenceChannel,
-    assessment: &EndpointAssessment,
-    endpoint: Option<String>,
-    bucket_ms: u128,
-) {
-    let key = SupportGroupKey {
-        provider: provider.to_owned(),
-        protocol: assessment.protocol.clone(),
-        channel,
-        vantage: assessment.vantage.clone(),
-        endpoint,
-        bucket_start_unix_ms: bucket_start(assessment.observed_unix_ms, bucket_ms),
-    };
-    let slot = groups.entry(key).or_default();
-    slot.raw_observations += 1;
-    update_time_range(
-        &mut slot.first_observed_unix_ms,
-        &mut slot.last_observed_unix_ms,
-        assessment.observed_unix_ms,
-    );
-}
-
 fn collect_route_groups<'a>(
     assessments: impl IntoIterator<Item = &'a EndpointAssessment>,
     bucket_ms: u128,
 ) -> Vec<HostRouteGroup> {
-    let mut groups = BTreeMap::<RouteGroupKey, RouteGroupBuilder>::new();
+    let mut groups = BTreeMap::<RouteGroupKey<'a>, RouteGroupBuilder<'a>>::new();
     for assessment in assessments {
         if assessment.candidates.is_empty() {
             continue;
         }
         let key = RouteGroupKey {
-            protocol: assessment.protocol.clone(),
-            vantage: assessment.vantage.clone(),
+            protocol: assessment.protocol.as_deref(),
+            vantage: assessment.vantage.as_deref(),
             endpoint: endpoint(assessment),
             bucket_start_unix_ms: bucket_start(assessment.observed_unix_ms, bucket_ms),
         };
@@ -339,7 +332,7 @@ fn collect_route_groups<'a>(
             assessment
                 .candidates
                 .iter()
-                .map(|candidate| candidate.provider.clone()),
+                .map(|candidate| candidate.provider.as_str()),
         );
         update_time_range(
             &mut slot.first_observed_unix_ms,
@@ -351,16 +344,22 @@ fn collect_route_groups<'a>(
     groups
         .into_iter()
         .map(|(key, built)| HostRouteGroup {
-            protocol: key.protocol,
-            vantage: key.vantage,
-            endpoint: key.endpoint,
+            protocol: key.protocol.map(str::to_owned),
+            vantage: key.vantage.map(str::to_owned),
+            endpoint: key.endpoint.map(|ip| ip.to_string()),
             bucket_start_unix_ms: key.bucket_start_unix_ms,
-            providers: built.providers.into_iter().collect(),
+            providers: built.providers.into_iter().map(str::to_owned).collect(),
             raw_observations: built.raw_observations,
             first_observed_unix_ms: built.first_observed_unix_ms,
             last_observed_unix_ms: built.last_observed_unix_ms,
         })
         .collect()
+}
+
+fn count_provider_groups(groups: &[HostSupportGroup], provider: &str) -> usize {
+    let first = groups.partition_point(|group| group.provider.as_str() < provider);
+    let end = groups[first..].partition_point(|group| group.provider == provider);
+    end
 }
 
 #[expect(
@@ -408,24 +407,19 @@ pub fn aggregate_host(
         .map(|candidate| candidate.provider.clone())
         .collect::<BTreeSet<_>>();
 
-    let current_time = assessments
-        .iter()
-        .filter(|assessment| {
-            is_corroborating_current(
-                assessment,
-                latest_provider_observed_unix_ms,
-                config.freshness_window_ms,
-            )
-        })
-        .collect::<Vec<_>>();
-
     let historical_support_groups = collect_support_groups(
         assessments.iter(),
         config.support_bucket_ms,
         &historical_provider_set,
     );
     let current_support_groups = collect_support_groups(
-        current_time.iter().copied(),
+        assessments.iter().filter(|assessment| {
+            is_corroborating_current(
+                assessment,
+                latest_provider_observed_unix_ms,
+                config.freshness_window_ms,
+            )
+        }),
         config.support_bucket_ms,
         &current_provider_set,
     );
@@ -462,8 +456,8 @@ pub fn aggregate_host(
                 if let Some(vantage) = &assessment.vantage {
                     let _ = slot.current_vantages.insert(vantage.clone());
                 }
-                if let Some(endpoint) = &endpoint {
-                    let _ = slot.current_endpoints.insert(endpoint.clone());
+                if let Some(endpoint) = endpoint {
+                    let _ = slot.current_endpoints.insert(endpoint);
                 }
             }
         }
@@ -479,7 +473,9 @@ pub fn aggregate_host(
         );
         let assessment_endpoint = endpoint(assessment);
         for signal in &assessment.unanchored_corroborating_signals {
-            if !historical_provider_set.contains(&signal.provider) {
+            if signal.channel != ProviderEvidenceChannel::TlsMorphology
+                || !historical_provider_set.contains(&signal.provider)
+            {
                 continue;
             }
             let slot = memberships.entry(signal.provider.clone()).or_default();
@@ -499,8 +495,8 @@ pub fn aggregate_host(
                 if let Some(vantage) = &assessment.vantage {
                     let _ = slot.current_vantages.insert(vantage.clone());
                 }
-                if let Some(endpoint) = &assessment_endpoint {
-                    let _ = slot.current_endpoints.insert(endpoint.clone());
+                if let Some(endpoint) = assessment_endpoint {
+                    let _ = slot.current_endpoints.insert(endpoint);
                 }
             }
         }
@@ -512,19 +508,17 @@ pub fn aggregate_host(
             let built = memberships.get(provider)?;
             let current_channels = built
                 .current_originating_channels
-                .iter()
-                .chain(built.current_corroborating_channels.iter())
-                .copied()
-                .collect::<BTreeSet<_>>();
+                .union(&built.current_corroborating_channels)
+                .take(2)
+                .count();
             let historical_channels = built
                 .historical_originating_channels
-                .iter()
-                .chain(built.historical_corroborating_channels.iter())
-                .copied()
-                .collect::<BTreeSet<_>>();
-            let support = if current_channels.len() >= 2 {
+                .union(&built.historical_corroborating_channels)
+                .take(2)
+                .count();
+            let support = if current_channels >= 2 {
                 HostProviderSupport::CrossChannelCorroborated
-            } else if historical_channels.len() >= 2 {
+            } else if historical_channels >= 2 {
                 HostProviderSupport::WithHistoricalCrossChannelCorroboration
             } else {
                 HostProviderSupport::OriginatingEvidence
@@ -552,17 +546,21 @@ pub fn aggregate_host(
                     .iter()
                     .copied()
                     .collect(),
-                current_independent_group_count: current_support_groups
-                    .iter()
-                    .filter(|group| group.provider == *provider)
-                    .count(),
-                historical_independent_group_count: historical_support_groups
-                    .iter()
-                    .filter(|group| group.provider == *provider)
-                    .count(),
+                current_independent_group_count: count_provider_groups(
+                    &current_support_groups,
+                    provider,
+                ),
+                historical_independent_group_count: count_provider_groups(
+                    &historical_support_groups,
+                    provider,
+                ),
                 current_protocols: built.current_protocols.iter().cloned().collect(),
                 current_vantages: built.current_vantages.iter().cloned().collect(),
-                current_endpoints: built.current_endpoints.iter().cloned().collect(),
+                current_endpoints: built
+                    .current_endpoints
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
                 first_observed_unix_ms: built.first_observed_unix_ms,
                 last_observed_unix_ms: built.last_observed_unix_ms,
             })

@@ -461,3 +461,82 @@ fn hostname_aggregation_recomputes_stale_endpoint_dns_votes() {
     assert_eq!(hosts[0].state, HostProviderState::SingleCurrentProvider);
     assert_eq!(hosts[0].current_provider_set, ["akamai"]);
 }
+
+#[test]
+fn equivalent_endpoint_ips_share_route_and_support_groups() {
+    let member = || {
+        candidate(
+            "cloudflare",
+            &[ProviderEvidenceChannel::ResponseMetadata],
+            &[],
+        )
+    };
+    let row = assessment(
+        Some(HOUR),
+        Some("home"),
+        Some("2001:0db8:0:0:0:0:0:1"),
+        vec![member()],
+    );
+    let mut fallback = assessment(Some(HOUR), Some("home"), None, vec![member()]);
+    fallback.actual_peer = Some("[2001:db8::1]:443".into());
+    let mut invalid_selected =
+        assessment(Some(HOUR), Some("home"), Some("not-an-ip"), vec![member()]);
+    invalid_selected.actual_peer = Some("[2001:db8::1]:8443".into());
+    let result = aggregate_host(
+        "example.test",
+        &[row, fallback, invalid_selected],
+        HostAggregationConfig::default(),
+    );
+    assert_eq!(result.current_route_groups.len(), 1);
+    assert_eq!(result.current_route_groups[0].raw_observations, 3);
+    assert_eq!(result.current_support_groups.len(), 1);
+    assert_eq!(result.current_support_groups[0].raw_observations, 3);
+    assert_eq!(
+        result.current_memberships[0].current_endpoints,
+        ["2001:db8::1"]
+    );
+}
+
+#[test]
+fn duplicate_channels_and_unanchored_signals_count_once_per_assessment() {
+    let mut row = assessment(
+        Some(HOUR),
+        Some("home"),
+        Some("192.0.2.1"),
+        vec![candidate(
+            "cloudflare",
+            &[
+                ProviderEvidenceChannel::ResponseMetadata,
+                ProviderEvidenceChannel::ResponseMetadata,
+            ],
+            &[ProviderEvidenceChannel::TlsMorphology],
+        )],
+    );
+    let tls = ProviderSignal {
+        provider: "cloudflare".into(),
+        channel: ProviderEvidenceChannel::TlsMorphology,
+        classifier: "test".into(),
+        evidence: vec!["a".into()],
+    };
+    let invalid = ProviderSignal {
+        channel: ProviderEvidenceChannel::H2Transport,
+        ..tls.clone()
+    };
+    row.unanchored_corroborating_signals = vec![tls.clone(), tls, invalid];
+    let result = aggregate_host("example.test", &[row], HostAggregationConfig::default());
+    assert_eq!(result.current_support_groups.len(), 2);
+    assert!(
+        result
+            .current_support_groups
+            .iter()
+            .all(|group| group.raw_observations == 1)
+    );
+    assert_eq!(
+        result.current_memberships[0].current_independent_group_count,
+        2
+    );
+    assert_eq!(
+        result.current_memberships[0].current_corroborating_channels,
+        [ProviderEvidenceChannel::TlsMorphology]
+    );
+}
