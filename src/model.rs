@@ -8,6 +8,28 @@ use crate::h3::H3ServerFingerprint;
 use crate::tls::TlsServerMorphology;
 use crate::transport::TransportProfile;
 
+/// Unbracketed host suitable for socket resolution; preserve absolute DNS names.
+pub(crate) fn url_host(url: &url::Url) -> Option<String> {
+    Some(match url.host()? {
+        url::Host::Domain(host) => host.to_owned(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    })
+}
+
+/// Socket/DNS host as supplied by the URI, including a terminal DNS root dot.
+pub(crate) fn lookup_host_from_url(value: &str) -> Option<String> {
+    url_host(&url::Url::parse(value).ok()?)
+}
+
+/// Canonical identity for evidence grouping, independent of URI syntax.
+pub(crate) fn host_from_url(value: &str) -> Option<String> {
+    let mut host = lookup_host_from_url(value)?;
+    host.truncate(host.trim_end_matches('.').len());
+    host.make_ascii_lowercase();
+    Some(host)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileSet {
     pub profiles: Vec<RequestProfile>,
@@ -292,15 +314,15 @@ impl DnsProvenance {
             .iter()
             .filter(|answer| answer.error.is_none())
             .flat_map(|answer| &answer.ips)
-            .filter_map(|text| text.parse::<IpAddr>().ok())
-            .collect::<Vec<_>>();
-        if observed.is_empty() {
-            RoutingSnapshotBinding::Unverified
-        } else if observed.contains(&peer) {
-            RoutingSnapshotBinding::Matched
-        } else {
-            RoutingSnapshotBinding::Divergent
+            .filter_map(|text| text.parse::<IpAddr>().ok());
+        let mut binding = RoutingSnapshotBinding::Unverified;
+        for ip in observed {
+            if ip == peer {
+                return RoutingSnapshotBinding::Matched;
+            }
+            binding = RoutingSnapshotBinding::Divergent;
         }
+        binding
     }
 
     /// Only address-owner-linked alias evidence can vote for termination.
@@ -323,12 +345,6 @@ impl DnsProvenance {
                 if !evidence.contains(&token) {
                     evidence.push(token);
                 }
-            }
-            if answer
-                .linked_ips
-                .iter()
-                .any(|text| text.parse::<IpAddr>().ok() == Some(peer))
-            {
                 for name in &answer.cname_chain {
                     let token = format!("cname:{name}");
                     if !evidence.contains(&token) {

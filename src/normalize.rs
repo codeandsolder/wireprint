@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -22,7 +23,10 @@ fn replace_if_compiled(
     replacement: &str,
 ) -> String {
     match regex {
-        Ok(regex) => regex.replace_all(&value, replacement).into_owned(),
+        Ok(regex) => match regex.replace_all(&value, replacement) {
+            Cow::Borrowed(_) => value,
+            Cow::Owned(replaced) => replaced,
+        },
         Err(_) => value,
     }
 }

@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use url::Url;
 
 use crate::fusion::assess_endpoint;
 use crate::model::{EndpointAssessment, EndpointEvidence, Observation, ProviderEvidenceChannel};
@@ -394,7 +393,7 @@ pub fn aggregate_host(
                 assessment,
                 latest_provider_observed_unix_ms,
                 config.freshness_window_ms,
-            ) && has_provider_candidates(assessment)
+            )
         })
         .collect::<Vec<_>>();
 
@@ -598,13 +597,8 @@ fn observation_host(observation: &Observation) -> Option<String> {
     observation
         .final_uri
         .as_deref()
-        .and_then(|value| Url::parse(value).ok())
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .or_else(|| {
-            Url::parse(&observation.target)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
-        })
+        .and_then(crate::model::host_from_url)
+        .or_else(|| crate::model::host_from_url(&observation.target))
 }
 
 #[must_use = "the aggregated assessments are returned rather than stored"]
@@ -614,9 +608,6 @@ pub fn aggregate_observations(
 ) -> Vec<HostAssessment> {
     let mut grouped = BTreeMap::<String, Vec<EndpointAssessment>>::new();
     for observation in observations {
-        if observation.endpoint_assessment.is_none() {
-            continue;
-        }
         let Some(host) = observation_host(observation) else {
             continue;
         };

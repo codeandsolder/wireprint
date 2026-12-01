@@ -263,21 +263,28 @@ async fn run_probe(args: ProbeArgs) -> Result<()> {
         vantage: args.vantage,
         routing_context_collector: args.routing_context.then(RoutingContextCollector::new),
     };
-    for observation in probe_batch(&profile, &transport, &args.urls, &config).await? {
-        println!("{}", serde_json::to_string(&observation)?);
+    probe_batch(&profile, &transport, &args.urls, &config, |observation| {
+        let mut writer = std::io::stdout().lock();
+        write_observation(&mut writer, &observation)
+    })
+    .await
+}
+
+fn positive_duration(seconds: f64, option: &str) -> Result<Duration> {
+    let duration = Duration::try_from_secs_f64(seconds)
+        .with_context(|| format!("{option} must be a representable positive duration"))?;
+    if duration.is_zero() || std::time::Instant::now().checked_add(duration).is_none() {
+        bail!("{option} must be a representable positive duration");
     }
-    Ok(())
+    Ok(duration)
 }
 
 async fn run_h3(args: H3Args) -> Result<()> {
     if args.repeat == 0 {
         bail!("--repeat must be at least 1");
     }
-    if !args.timeout_secs.is_finite() || args.timeout_secs <= 0.0 {
-        bail!("--timeout-secs must be a positive finite number");
-    }
     let config = H3ProbeConfig {
-        timeout: Duration::from_secs_f64(args.timeout_secs),
+        timeout: positive_duration(args.timeout_secs, "--timeout-secs")?,
         family: args.family,
         vantage: args.vantage,
         routing_context_collector: args.routing_context.then(RoutingContextCollector::new),
@@ -305,11 +312,11 @@ async fn run_tls(args: TlsArgs) -> Result<()> {
     if args.repeat == 0 {
         bail!("--repeat must be at least 1");
     }
-    if !args.handshake_timeout_secs.is_finite() || args.handshake_timeout_secs <= 0.0 {
-        bail!("--handshake-timeout-secs must be a positive finite number");
-    }
     let config = TlsProbeConfig {
-        handshake_timeout: Duration::from_secs_f64(args.handshake_timeout_secs),
+        handshake_timeout: positive_duration(
+            args.handshake_timeout_secs,
+            "--handshake-timeout-secs",
+        )?,
         post_handshake_window: Duration::from_millis(args.post_handshake_ms),
         family: args.family,
         vantage: args.vantage,
@@ -401,13 +408,19 @@ async fn run_matrix(args: MatrixArgs) -> Result<()> {
             if transport_index > 0 || profile_index > 0 {
                 tokio::time::sleep(Duration::from_millis(args.profile_delay_ms)).await;
             }
-            for observation in probe_batch(profile, transport, &targets, &config).await? {
-                serde_json::to_writer(&mut writer, &observation)?;
-                writer.write_all(b"\n")?;
-            }
-            writer.flush()?;
+            probe_batch(profile, transport, &targets, &config, |observation| {
+                write_observation(&mut writer, &observation)
+            })
+            .await?;
         }
     }
+    Ok(())
+}
+
+fn write_observation(writer: &mut impl Write, observation: &Observation) -> Result<()> {
+    serde_json::to_writer(&mut *writer, observation)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
     Ok(())
 }
 
@@ -726,6 +739,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duration_arguments_reject_unrepresentable_and_zero_values() -> Result<()> {
+        for seconds in [f64::NAN, f64::INFINITY, -1.0, 0.0, 1e-12, 1e100] {
+            assert!(positive_duration(seconds, "timeout").is_err());
+        }
+        assert_eq!(
+            positive_duration(0.5, "timeout")?,
+            Duration::from_millis(500)
+        );
+        Ok(())
+    }
 
     #[test]
     fn shared_replay_fields_keep_optional_body_and_report_kind() {

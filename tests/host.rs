@@ -450,7 +450,12 @@ fn hostname_aggregation_recomputes_stale_endpoint_dns_votes() {
     observation = serde_json::from_value(serialized).expect("deserialize legacy capture");
     assert!(observation.endpoint_assessment.is_some());
 
-    let hosts = aggregate_observations(&[observation], HostAggregationConfig::default());
+    let hosts = aggregate_observations(&[observation.clone()], HostAggregationConfig::default());
+    observation.endpoint_assessment = None;
+    assert_eq!(
+        hosts,
+        aggregate_observations(&[observation], HostAggregationConfig::default())
+    );
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0].classifier, wireprint::HOST_FUSION_VERSION);
     assert_eq!(hosts[0].state, HostProviderState::SingleCurrentProvider);

@@ -108,15 +108,10 @@ pub struct BodyEvidence {
 /// Hash and normalize the already observed body prefix.
 #[must_use = "the returned evidence describes the captured bytes"]
 pub fn body_evidence(headers: &[Header], body: &[u8]) -> BodyEvidence {
-    let sha256 = hex_digest(Sha256::digest(body));
     if !is_textual_response(headers, body) {
-        return BodyEvidence {
-            sha256,
-            template_sha256: None,
-            template_normalizer: None,
-            prefix: None,
-        };
+        return opaque_body_evidence(body);
     }
+    let sha256 = hex_digest(Sha256::digest(body));
     let normalized = normalize_response_template(body);
     BodyEvidence {
         sha256,
@@ -133,6 +128,15 @@ fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
         let _ = write!(&mut out, "{byte:02x}");
     }
     out
+}
+
+pub(crate) fn opaque_body_evidence(body: &[u8]) -> BodyEvidence {
+    BodyEvidence {
+        sha256: hex_digest(Sha256::digest(body)),
+        template_sha256: None,
+        template_normalizer: None,
+        prefix: None,
+    }
 }
 
 fn is_textual_response(headers: &[Header], body: &[u8]) -> bool {

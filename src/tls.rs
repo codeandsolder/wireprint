@@ -16,6 +16,10 @@ pub const TLS_MORPHOLOGY_VERSION: &str = "builtin-tls-morphology-v1";
 
 const TLS_HANDSHAKE: i32 = 22;
 const TLS_CHANGE_CIPHER_SPEC: i32 = 20;
+// A TLS handshake message has a 24-bit body length. Allow two maximum-size
+// messages plus their four-byte headers, with a separate cap for tiny events.
+const MAX_CAPTURE_BYTES: usize = 2 * ((1 << 24) - 1 + 4);
+const MAX_CAPTURE_EVENTS: usize = 1024;
 const HS_NEW_SESSION_TICKET: u8 = 4;
 const HS_SERVER_HELLO: u8 = 2;
 const HS_ENCRYPTED_EXTENSIONS: u8 = 8;
@@ -120,6 +124,7 @@ enum CapturedTlsEvent {
 #[derive(Debug, Default)]
 struct CaptureState {
     events: Vec<CapturedTlsEvent>,
+    bytes: usize,
     incomplete: bool,
 }
 
@@ -220,6 +225,12 @@ unsafe extern "C" fn raw_message_callback(
     if state.incomplete {
         return;
     }
+    if state.events.len() >= MAX_CAPTURE_EVENTS
+        || (content_type == TLS_HANDSHAKE && len > MAX_CAPTURE_BYTES - state.bytes)
+    {
+        state.incomplete = true;
+        return;
+    }
     let event = if content_type == TLS_HANDSHAKE {
         if buf.is_null() || len < 4 || len > isize::MAX.cast_unsigned() {
             state.incomplete = true;
@@ -234,6 +245,7 @@ unsafe extern "C" fn raw_message_callback(
             return;
         }
         message.extend_from_slice(bytes);
+        state.bytes += len;
         CapturedTlsEvent::Handshake(message)
     } else {
         CapturedTlsEvent::ChangeCipherSpec
@@ -807,6 +819,33 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_capture_rejects_exhausted_event_budget() -> Result<()> {
+        use btls::ssl::{SslContextBuilder, SslMethod};
+        let context = SslContextBuilder::new(SslMethod::tls())?.build();
+        let mut ssl = Ssl::new(&context)?;
+        install_message_capture(&mut ssl)?;
+        for _ in 0..=MAX_CAPTURE_EVENTS {
+            // SAFETY: SSL remains live and the CCS callback does not read the buffer.
+            unsafe {
+                raw_message_callback(
+                    0,
+                    0,
+                    TLS_CHANGE_CIPHER_SPEC,
+                    std::ptr::null(),
+                    0,
+                    ssl.as_ptr(),
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+        let state = ssl.ex_data(capture_index()?).context("missing capture")?;
+        let state = state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+        assert_eq!(state.events.len(), MAX_CAPTURE_EVENTS);
+        assert!(state.incomplete);
+        Ok(())
+    }
 
     #[test]
     fn message_capture_belongs_to_each_ssl_connection() -> Result<()> {

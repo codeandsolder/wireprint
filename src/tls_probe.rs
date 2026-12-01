@@ -1,16 +1,14 @@
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use btls::ssl::{SslConnector, SslMethod, SslVersion};
-use url::Url;
 
 use crate::address_family::AddressFamily;
-use crate::dns::{DNS_CAPTURE_VERSION, RoutingDnsSnapshotter};
 use crate::fusion::assess_endpoint;
-use crate::model::{DnsProvenance, EndpointEvidence, Observation};
-use crate::probe_common::{resolve_candidates, unique_ips, unix_ms};
+use crate::model::{EndpointEvidence, Observation};
+use crate::probe_common::{resolve_https_target, unix_ms};
 use crate::routing::detect_routing_snapshot_elements;
 use crate::routing_context::{
     RoutingContextCollector, enrich_observation as enrich_routing_context,
@@ -52,47 +50,22 @@ impl Default for TlsProbeConfig {
 pub async fn probe_tls(target: &str, config: &TlsProbeConfig) -> Result<Observation> {
     let observed_unix_ms = unix_ms();
     let started = Instant::now();
-    let url = Url::parse(target).with_context(|| format!("parse TLS target {target}"))?;
-    if url.scheme() != "https" {
-        bail!("TLS target must use https: {target}");
-    }
-    let host = url
-        .host_str()
-        .context("TLS target has no hostname")?
-        .to_ascii_lowercase();
-    let port = url.port_or_known_default().unwrap_or(443);
-
-    let resolution_unix_ms = unix_ms();
-    let candidates = resolve_candidates((&*host, port), config.family).await?;
-    let selected_peer = *candidates
-        .first()
-        .context("no matching TCP address resolved")?;
-    let connection_candidates = unique_ips(candidates.iter().map(SocketAddr::ip));
-
-    let routing = RoutingDnsSnapshotter::new().capture(&host).await;
-    let dns = DnsProvenance {
-        classifier: DNS_CAPTURE_VERSION.into(),
-        host: host.clone(),
-        connection_candidates,
-        connection_resolution_unix_ms: Some(resolution_unix_ms),
-        connection_resolution_reused: false,
-        routing_answers: routing.answers,
-        routing_snapshot_unix_ms: Some(routing.observed_unix_ms),
-        routing_snapshot_error: routing.error,
-    };
-    let routing_elements = detect_routing_snapshot_elements(&dns);
-
+    let resolved = resolve_https_target(target, config.family).await?;
+    let selected_peer = resolved.peer;
     let blocking = BlockingTlsConfig {
-        host,
+        host: resolved.host.clone(),
         selected_peer,
         handshake_timeout: config.handshake_timeout,
         post_handshake_window: config.post_handshake_window,
         groups: config.groups.clone(),
         profile: profile_name(config),
     };
-    let result = tokio::task::spawn_blocking(move || observe_tls(blocking))
-        .await
-        .context("join TLS observer")??;
+    let (result, dns) = tokio::join!(
+        tokio::task::spawn_blocking(move || observe_tls(blocking)),
+        resolved.capture_dns(),
+    );
+    let result = result.context("join TLS observer")??;
+    let routing_elements = detect_routing_snapshot_elements(&dns);
 
     let provider_signals = provider_signals(&result.morphology);
     let mut observation = Observation {
@@ -156,12 +129,53 @@ struct BlockingTlsResult {
     morphology: TlsServerMorphology,
 }
 
+/// Recalculate the socket timeout before each underlying BIO operation.
+/// A fixed `SO_RCVTIMEO` alone lets a drip-fed peer extend a handshake forever.
+#[derive(Debug)]
+struct DeadlineStream {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    fn remaining(&self) -> io::Result<Duration> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(ErrorKind::TimedOut, "TLS deadline exceeded"));
+        }
+        Ok(remaining)
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 fn observe_tls(config: BlockingTlsConfig) -> Result<BlockingTlsResult> {
+    let deadline = Instant::now()
+        .checked_add(config.handshake_timeout)
+        .context("handshake timeout exceeds monotonic clock range")?;
     let tcp = TcpStream::connect_timeout(&config.selected_peer, config.handshake_timeout)
         .with_context(|| format!("connect TCP {}", config.selected_peer))?;
-    tcp.set_read_timeout(Some(config.handshake_timeout))?;
-    tcp.set_write_timeout(Some(config.handshake_timeout))?;
     let actual_peer = tcp.peer_addr()?;
+    let tcp = DeadlineStream {
+        stream: tcp,
+        deadline,
+    };
 
     let mut connector = SslConnector::builder(SslMethod::tls())?;
     connector.set_min_proto_version(Some(SslVersion::TLS1_3))?;
@@ -182,11 +196,12 @@ fn observe_tls(config: BlockingTlsConfig) -> Result<BlockingTlsResult> {
 
     // TLS 1.3 NewSessionTicket messages are post-handshake. A read gives
     // BoringSSL a bounded opportunity to consume them; no HTTP request is sent.
-    let deadline = Instant::now() + config.post_handshake_window;
+    let deadline = Instant::now()
+        .checked_add(config.post_handshake_window)
+        .context("post-handshake window exceeds monotonic clock range")?;
+    tls.get_mut().deadline = deadline;
     let mut byte = [0u8; 1];
     while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        tls.get_ref().set_read_timeout(Some(remaining))?;
         match tls.read(&mut byte) {
             Ok(0) => break,
             Ok(_) => {}

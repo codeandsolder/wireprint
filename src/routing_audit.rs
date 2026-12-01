@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use url::Url;
 
 use crate::fusion::assess_endpoint;
 use crate::model::{EndpointEvidence, Observation, RoutingContext, TerminationState};
@@ -143,8 +142,8 @@ pub fn samples_from_observations(observations: &[Observation]) -> Vec<RoutingAud
             let host = observation
                 .final_uri
                 .as_deref()
-                .and_then(hostname)
-                .or_else(|| hostname(&observation.target))?;
+                .and_then(crate::model::host_from_url)
+                .or_else(|| crate::model::host_from_url(&observation.target))?;
             let endpoint = observation
                 .selected_endpoint
                 .clone()
@@ -346,12 +345,6 @@ pub fn audit_routing_samples(
         providers,
         hosts,
     }
-}
-
-fn hostname(value: &str) -> Option<String> {
-    Url::parse(value)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
 }
 
 #[cfg(test)]

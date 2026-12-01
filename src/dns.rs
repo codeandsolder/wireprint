@@ -8,7 +8,6 @@ use hickory_resolver::{
     lookup::Lookup,
     proto::rr::{RData, RecordType},
 };
-use url::Url;
 use wreq::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::address_family::AddressFamily;
@@ -132,8 +131,8 @@ impl RoutingDnsSnapshotter {
 
     pub(crate) async fn capture(&self, host: &str) -> RoutingDnsSnapshot {
         let observed_unix_ms = unix_ms();
-        let host = normalize_dns_name(host);
-        if let Ok(ip) = host.parse::<IpAddr>() {
+        let canonical_host = normalize_dns_name(host);
+        if let Ok(ip) = canonical_host.parse::<IpAddr>() {
             let family = if ip.is_ipv4() {
                 AddressFamily::Ipv4
             } else {
@@ -164,12 +163,12 @@ impl RoutingDnsSnapshotter {
         // Independent query results carry their own aliases. LookupIp's A+AAAA
         // union erases the chain-to-address relationship on split CDN steering.
         let (a, aaaa) = tokio::join!(
-            resolver.lookup(host.clone(), RecordType::A),
-            resolver.lookup(host.clone(), RecordType::AAAA),
+            bounded_route_lookup(resolver, host, RecordType::A),
+            bounded_route_lookup(resolver, host, RecordType::AAAA),
         );
         let answers = [
-            parse_dns_route_answer(&host, AddressFamily::Ipv4, a),
-            parse_dns_route_answer(&host, AddressFamily::Ipv6, aaaa),
+            parse_dns_route_answer(&canonical_host, AddressFamily::Ipv4, a),
+            parse_dns_route_answer(&canonical_host, AddressFamily::Ipv6, aaaa),
         ];
         let error = answers
             .iter()
@@ -187,6 +186,22 @@ impl RoutingDnsSnapshotter {
             error,
         }
     }
+}
+
+async fn bounded_route_lookup(
+    resolver: &TokioResolver,
+    host: &str,
+    record_type: RecordType,
+) -> Result<Lookup, String> {
+    // Diagnostic lookups are independent of the actual connector. Bound each
+    // family by the configured DNS timeout so one cannot delay all evidence.
+    tokio::time::timeout(
+        resolver.options().timeout,
+        resolver.lookup(host.to_owned(), record_type),
+    )
+    .await
+    .map_err(|_| format!("{record_type} routing DNS lookup timed out"))?
+    .map_err(|error| error.to_string())
 }
 
 fn parse_dns_route_answer<E: std::fmt::Display>(
@@ -327,10 +342,6 @@ pub(crate) fn selected_endpoint(
         .then_some(peer_ip)
 }
 
-pub(crate) fn host_from_url(value: &str) -> Option<String> {
-    Url::parse(value).ok()?.host_str().map(normalize_dns_name)
-}
-
 fn normalize_dns_name(value: &str) -> String {
     value.trim().trim_end_matches('.').to_ascii_lowercase()
 }
@@ -338,6 +349,28 @@ fn normalize_dns_name(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{host_from_url, lookup_host_from_url};
+
+    #[test]
+    fn uri_host_is_canonical_for_dns_and_ip_literals() {
+        assert_eq!(
+            host_from_url("https://[2001:0db8::1]:8443/path").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            host_from_url("https://192.0.2.1/").as_deref(),
+            Some("192.0.2.1")
+        );
+        assert_eq!(
+            host_from_url("https://EXAMPLE.test./").as_deref(),
+            Some("example.test")
+        );
+        assert_eq!(
+            lookup_host_from_url("https://EXAMPLE.test./").as_deref(),
+            Some("example.test.")
+        );
+        assert!(host_from_url("file:///tmp/test").is_none());
+    }
 
     #[tokio::test]
     async fn connection_resolver_filters_real_gai_addresses_before_recording() {
