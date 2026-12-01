@@ -16,6 +16,7 @@ pub mod h3;
 #[cfg(feature = "active-probes")]
 pub mod h3_probe;
 pub mod host;
+mod html;
 #[cfg(feature = "active-probes")]
 mod http_redirect;
 #[cfg(feature = "active-probes")]

@@ -114,7 +114,7 @@ fn aws_waf_captcha_header_is_a_captcha_even_with_uninformative_body() {
     }];
     let out = classify_response(405, &headers, b"");
     assert_eq!(out.kind, OutcomeKind::Captcha);
-    assert_eq!(out.classifier, "builtin-v8");
+    assert_eq!(out.classifier, "builtin-v9");
     assert_eq!(out.evidence, ["header:x-amzn-waf-action=captcha"]);
 }
 
@@ -244,7 +244,7 @@ fn edgeone_captcha_interstitial_is_detected_even_as_http_200() {
 <script src="https://gcaptcha.eo.gtimg.com/TEOCaptchaWidgetV1-global.js"></script>
 </head><body><div id="captcha"></div><footer>Protected by Tencent Cloud EdgeOne</footer></body></html>"#;
     let result = classify_response(200, &[], body);
-    assert_eq!(result.classifier, "builtin-v8");
+    assert_eq!(result.classifier, "builtin-v9");
     assert_eq!(result.kind, OutcomeKind::Captcha);
     assert_eq!(
         result.evidence,
@@ -423,7 +423,7 @@ fn hcdn_reserved_js_challenge_and_browser_check_are_joint_evidence() {
     for status in [200, 403] {
         let out = classify_response(status, &[], body);
         assert_eq!(out.kind, OutcomeKind::Challenge, "{status}");
-        assert_eq!(out.classifier, "builtin-v8");
+        assert_eq!(out.classifier, "builtin-v9");
         assert_eq!(out.evidence, ["body:hcdn-jschallenge+browser-check"]);
     }
 }
@@ -460,7 +460,7 @@ fn custom_security_verification_javascript_robot_check_is_challenge() {
 <p>This requires JavaScript. Enable JavaScript and then reload the page.</p></html>"#;
     let out = classify_response(405, &[], body);
     assert_eq!(out.kind, OutcomeKind::Challenge);
-    assert_eq!(out.classifier, "builtin-v8");
+    assert_eq!(out.classifier, "builtin-v9");
     assert_eq!(
         out.evidence,
         ["body:security-verification+javascript-robot-check"]
@@ -508,7 +508,7 @@ fn recaptcha_browser_verification_document_is_challenge_not_captcha() {
     for status in [200, 403] {
         let outcome = classify_response(status, &[], html);
         assert_eq!(outcome.kind, OutcomeKind::Challenge);
-        assert_eq!(outcome.classifier, "builtin-v8");
+        assert_eq!(outcome.classifier, "builtin-v9");
         assert_eq!(
             outcome.evidence,
             ["body:recaptcha-challengepage+browser-check"]
@@ -561,7 +561,7 @@ fn datadome_presence_header_does_not_determine_enforcement_outcome() {
         let out = classify_response(status, &headers, b"<html>Ordinary page</html>");
         assert_eq!(out.kind, OutcomeKind::ContentLike);
         assert_eq!(out.evidence, [format!("status:{status}")]);
-        assert_eq!(out.classifier, "builtin-v8");
+        assert_eq!(out.classifier, "builtin-v9");
     }
     for status in [401, 403] {
         let out = classify_response(status, &headers, b"<html>Access denied</html>");
@@ -592,7 +592,7 @@ fn datadome_device_check_and_captcha_are_different_actions() {
             let out = classify_response(status, &header, body.as_bytes());
             assert_eq!(out.kind, expected, "{runtime} {status}");
             assert_eq!(out.evidence, [marker], "{runtime} {status}");
-            assert_eq!(out.classifier, "builtin-v8");
+            assert_eq!(out.classifier, "builtin-v9");
         }
     }
     let variants = [
@@ -665,7 +665,7 @@ fn datadome_service_body_roles_override_http_200_content_fallback() {
             let result = classify_response(status, &[], html.as_bytes());
             assert_eq!(result.kind, kind, "{class} {status}");
             assert_eq!(result.evidence, [evidence], "{class} {status}");
-            assert_eq!(result.classifier, "builtin-v8");
+            assert_eq!(result.classifier, "builtin-v9");
         }
     }
 }
@@ -699,4 +699,96 @@ fn documented_vendor_header_precedes_datadome_service_class() {
     );
     assert_eq!(result.kind, OutcomeKind::Challenge);
     assert_eq!(result.evidence, ["header:x-amzn-waf-action=challenge"]);
+}
+
+#[test]
+fn structural_html_markers_ignore_inert_and_lookalike_markup() {
+    let anubis = r#"<script id=anubis_version></script><script id=anubis_challenge></script>"#;
+    let recaptcha = r#"<title>Checking your browser - reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>"#;
+    let datadome = r#"<body class=dd-response-page--hard-block>"#;
+    for markup in [anubis, recaptcha, datadome] {
+        for wrapper in [
+            "<!--{}-->",
+            "<textarea>{}</textarea>",
+            "<template><template>{}</template></template>",
+            "<svg>{}</svg>",
+            "<script>const text = `{}`;</script>",
+        ] {
+            // A literal </script> closes a script even in a JS string, so use
+            // only wrappers whose HTML raw-text rules actually protect markup.
+            if wrapper.starts_with("<script>") && markup.contains("</script>") {
+                continue;
+            }
+            let document = wrapper.replace("{}", markup);
+            let result = classify_response(200, &[], document.as_bytes());
+            assert_eq!(result.kind, OutcomeKind::ContentLike, "{document}");
+            assert!(
+                !wireprint::detect_path_elements_with_body(&[], document.as_bytes())
+                    .iter()
+                    .any(|element| element.product == "anubis"),
+                "{document}"
+            );
+        }
+    }
+    for body in [
+        r#"<script data-id="anubis_version"></script><script data-id="anubis_challenge"></script>"#,
+        r#"<script title="id='anubis_version'"></script><script title="id='anubis_challenge'"></script>"#,
+        r#"<script id=ordinary id=anubis_version></script><script id=anubis_challenge></script>"#,
+        r#"<script src=x id=anubis_version></script><script id=anubis_challenge></script>"#,
+        r#"<body title=" class='dd-response-page--hard-block'">"#,
+        r#"<body class=ordinary class=dd-response-page--hard-block>"#,
+        r#"<title>Checking your browser - reCAPTCHA</title><base data-href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>"#,
+        r#"<title>Checking your browser - reCAPTCHA</title><base title=" href='https://www.google.com/recaptcha/challengepage/'"><script>RecaptchaChallengePageUi</script>"#,
+        r#"<title>Checking your browser - reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script type=application/json>RecaptchaChallengePageUi</script>"#,
+        r#"<p>Please enable JS and disable any ad blocker</p><script src=ordinary.js></script><!-- var dd={rt:'i',host:'geo.captcha-delivery.com'}; -->"#,
+        r#"<p>Please enable JS and disable any ad blocker</p><script type=application/json>var dd={rt:'i',host:'geo.captcha-delivery.com'};</script>"#,
+    ] {
+        assert_eq!(
+            classify_response(200, &[], body.as_bytes()).kind,
+            OutcomeKind::ContentLike,
+            "{body}"
+        );
+        assert!(
+            !wireprint::detect_path_elements_with_body(&[], body.as_bytes())
+                .iter()
+                .any(|element| element.product == "anubis"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn structural_html_markers_accept_normal_html_attribute_syntax() {
+    for body in [
+        r#"<SCRIPT title='a > b' ID=anubis_version></SCRIPT><script id=anubis_challenge>"#,
+        r#"<script id=&#97;nubis_version></script><script id=anubis&lowbar;challenge></script>"#,
+        r#"<template><script id=ordinary></script></template><script id=anubis_version></script><script id=anubis_challenge>"#,
+    ] {
+        assert_eq!(
+            classify_response(200, &[], body.as_bytes()).kind,
+            OutcomeKind::Challenge,
+            "{body}"
+        );
+        assert!(
+            wireprint::detect_path_elements_with_body(&[], body.as_bytes())
+                .iter()
+                .any(|element| element.product == "anubis"),
+            "{body}"
+        );
+    }
+    for body in [
+        r#"<BODY CLASS=dd-response-page--hard-block>"#,
+        r#"<body title="x > y" class='main &#100;d-response-page--hard-block'>"#,
+    ] {
+        assert_eq!(
+            classify_response(200, &[], body.as_bytes()).kind,
+            OutcomeKind::ExplicitBlock,
+            "{body}"
+        );
+    }
+    let recaptcha = br#"<title>Checking your browser &#45; reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>"#;
+    assert_eq!(
+        classify_response(200, &[], recaptcha).kind,
+        OutcomeKind::Challenge
+    );
 }

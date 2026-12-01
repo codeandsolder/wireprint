@@ -1,9 +1,11 @@
+use crate::html::{attribute, document_tokens, find_raw_text, is_inline_script};
 use crate::model::{Header, Outcome, OutcomeKind, header_values};
 use crate::path::has_anubis_challenge_scripts;
+use html5gum::Token;
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub const OUTCOME_CLASSIFIER_VERSION: &str = "builtin-v8";
+pub const OUTCOME_CLASSIFIER_VERSION: &str = "builtin-v9";
 
 // Prefer first-party action markers over generic HTTP status heuristics.
 fn explicit_vendor_challenge(headers: &[Header], body: &[u8], lower: &str) -> Option<Outcome> {
@@ -86,20 +88,54 @@ fn has_normalized_phrase(body: &str, phrase: &str) -> bool {
     false
 }
 
-static RECAPTCHA_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?s)<title(?:\s[^>]*)?>\s*checking\s+your\s+browser\s*-\s*recaptcha\s*</title>")
-        .ok()
-});
-static RECAPTCHA_BASE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r#"<base\s+[^>]*\bhref\s*=\s*["']https://www\.google\.com/recaptcha/challengepage/["']"#,
+static RECAPTCHA_TITLE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)^\s*checking\s+your\s+browser\s*-\s*recaptcha\s*$").ok());
+
+fn recaptcha_document(body: &[u8]) -> bool {
+    let title_matches = find_raw_text(
+        body,
+        b"title",
+        |_| true,
+        |text, complete| {
+            if !complete {
+                return None;
+            }
+            RECAPTCHA_TITLE
+                .as_ref()?
+                .is_match(&String::from_utf8_lossy(text))
+                .then_some(())
+        },
     )
-    .ok()
-});
+    .is_some();
+    if !title_matches {
+        return false;
+    }
+    let base_matches = document_tokens(body)
+        .find_map(|token| {
+            let Token::StartTag(tag) = token else {
+                return None;
+            };
+            if tag.name.as_slice() != b"base" {
+                return None;
+            }
+            attribute(&tag, b"href").map(|href| {
+                href.eq_ignore_ascii_case(b"https://www.google.com/recaptcha/challengepage/")
+            })
+        })
+        .unwrap_or(false);
+    base_matches
+        && find_raw_text(body, b"script", is_inline_script, |text, _complete| {
+            String::from_utf8_lossy(text)
+                .to_ascii_lowercase()
+                .contains("recaptchachallengepageui")
+                .then_some(())
+        })
+        .is_some()
+}
 
 // Additional browser verification interstitials from preserved main-frame HTML.
 // These are action classifications, not claims about the TLS peer or a vendor.
-fn archived_browser_gate(lower: &str) -> Option<Outcome> {
+fn archived_browser_gate(body: &[u8], lower: &str) -> Option<Outcome> {
     // Hostinger CDN can issue this script challenge under its reserved path.
     // The ordinary CDN header, a documentation article or the script URL
     // alone must never be treated as a completed response-side challenge.
@@ -132,16 +168,9 @@ fn archived_browser_gate(lower: &str) -> Option<Outcome> {
     // base and RecaptchaChallengePageUi bootstrap. An embedded reCAPTCHA
     // widget on an ordinary site has none of this complete shell.
     // Requiring the three independent markers prevents false classification
-    // of normal forms and articles. The regexes are evaluated only after
-    // the rare product bootstrap marker is observed.
-    if lower.contains("recaptchachallengepageui")
-        && RECAPTCHA_TITLE
-            .as_ref()
-            .is_some_and(|title| title.is_match(lower))
-        && RECAPTCHA_BASE
-            .as_ref()
-            .is_some_and(|base| base.is_match(lower))
-    {
+    // of normal forms and articles. Verify actual title/base/inline script
+    // tokens instead of accepting lookalike attributes or commented markup.
+    if lower.contains("recaptchachallengepageui") && recaptcha_document(body) {
         return Some(outcome(
             OutcomeKind::Challenge,
             vec!["body:recaptcha-challengepage+browser-check".into()],
@@ -167,25 +196,25 @@ static DD_RUNTIME: LazyLock<Option<Regex>> =
 // DataDome challenge-service documents carry a dedicated body role. Their
 // observed HTTP 200 or /captcha/ route must not be interpreted as content or
 // an interactive CAPTCHA without evidence from the response HTML.
-static DD_SERVICE_BODY_CLASS: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<body\b[^>]{0,2048}\sclass\s*=\s*['"]([^'"]{0,512})['"]"#).ok()
-});
-
-fn datadome_service_document_action(lower: &str) -> Option<Outcome> {
-    if !lower.contains("dd-response-page--") {
+fn datadome_service_document_action(body: &[u8], lower: &str) -> Option<Outcome> {
+    if !lower.contains("dd-response-page--") && !lower.contains("&#") {
         return None;
     }
-    let classes = DD_SERVICE_BODY_CLASS
-        .as_ref()?
-        .captures(lower)?
-        .get(1)?
-        .as_str();
-    let mut roles = classes.split_whitespace().filter_map(|class| match class {
-        "dd-response-page--device-check" => Some(OutcomeKind::Challenge),
-        "dd-response-page--hard-block" => Some(OutcomeKind::ExplicitBlock),
-        "dd-response-page--captcha" => Some(OutcomeKind::Captcha),
-        _ => None,
-    });
+    let classes = document_tokens(body).find_map(|token| {
+        let Token::StartTag(tag) = token else {
+            return None;
+        };
+        (tag.name.as_slice() == b"body").then(|| attribute(&tag, b"class").map(<[u8]>::to_vec))
+    })??;
+    let classes = String::from_utf8_lossy(&classes).to_ascii_lowercase();
+    let mut roles = classes
+        .split_ascii_whitespace()
+        .filter_map(|class| match class {
+            "dd-response-page--device-check" => Some(OutcomeKind::Challenge),
+            "dd-response-page--hard-block" => Some(OutcomeKind::ExplicitBlock),
+            "dd-response-page--captcha" => Some(OutcomeKind::Captcha),
+            _ => None,
+        });
     let kind = roles.next()?;
     if roles.any(|other| other != kind) {
         return None;
@@ -205,7 +234,7 @@ fn datadome_service_document_action(lower: &str) -> Option<Outcome> {
 // and 'c' means CAPTCHA. Require the script/object, challenge host and visible
 // browser-check shell together; an ordinary page may include DataDome headers
 // or SDK references without challenging the client.
-fn datadome_document_action(lower: &str) -> Option<Outcome> {
+fn datadome_document_action(body: &[u8], lower: &str) -> Option<Outcome> {
     if !lower.contains("captcha-delivery.com")
         || !lower.contains("<script")
         || !has_normalized_phrase(lower, "please enable js and disable any ad blocker")
@@ -213,21 +242,24 @@ fn datadome_document_action(lower: &str) -> Option<Outcome> {
         return None;
     }
 
-    let fields = DD_DESCRIPTOR.as_ref()?.captures(lower)?.get(1)?.as_str();
-    if !DD_HOST.as_ref()?.is_match(fields) {
-        return None;
-    }
-    match DD_RUNTIME.as_ref()?.captures(fields)?.get(1)?.as_str() {
-        "i" => Some(outcome(
-            OutcomeKind::Challenge,
-            vec!["body:datadome-device-check".into()],
-        )),
-        "c" => Some(outcome(
-            OutcomeKind::Captcha,
-            vec!["body:datadome-captcha".into()],
-        )),
-        _ => None,
-    }
+    find_raw_text(body, b"script", is_inline_script, |text, _complete| {
+        let script = String::from_utf8_lossy(text).to_ascii_lowercase();
+        let fields = DD_DESCRIPTOR.as_ref()?.captures(&script)?.get(1)?.as_str();
+        if !DD_HOST.as_ref()?.is_match(fields) {
+            return None;
+        }
+        match DD_RUNTIME.as_ref()?.captures(fields)?.get(1)?.as_str() {
+            "i" => Some(outcome(
+                OutcomeKind::Challenge,
+                vec!["body:datadome-device-check".into()],
+            )),
+            "c" => Some(outcome(
+                OutcomeKind::Captcha,
+                vec!["body:datadome-captcha".into()],
+            )),
+            _ => None,
+        }
+    })
 }
 
 // Source-backed, first-party document-gate shapes from captured HTML pages.
@@ -324,17 +356,17 @@ pub fn classify_response(status: u16, headers: &[Header], body: &[u8]) -> Outcom
     if let Some(action) = explicit_vendor_challenge(headers, body, &lower) {
         return action;
     }
-    if let Some(action) = archived_browser_gate(&lower) {
+    if let Some(action) = archived_browser_gate(body, &lower) {
         return action;
     }
     if let Some(action) = corpus_document_gate(status, &lower) {
         return action;
     }
 
-    if let Some(action) = datadome_service_document_action(&lower) {
+    if let Some(action) = datadome_service_document_action(body, &lower) {
         return action;
     }
-    if let Some(action) = datadome_document_action(&lower) {
+    if let Some(action) = datadome_document_action(body, &lower) {
         return action;
     }
 
