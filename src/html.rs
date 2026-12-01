@@ -5,7 +5,7 @@
 
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 
-pub(crate) fn document_tokens(body: &[u8]) -> impl Iterator<Item = Token> {
+pub fn document_tokens(body: &[u8]) -> impl Iterator<Item = Token> {
     let mut emitter = DefaultEmitter::default();
     emitter.naively_switch_states(true);
     let mut ignored = Vec::new();
@@ -24,14 +24,13 @@ pub(crate) fn document_tokens(body: &[u8]) -> impl Iterator<Item = Token> {
                         ignored.push(subtree);
                     }
                 }
-                Token::EndTag(tag) => {
+                Token::EndTag(tag)
                     if ignored
                         .last()
-                        .is_some_and(|name| *name == tag.name.as_slice())
-                    {
-                        let _ = ignored.pop();
-                        return false;
-                    }
+                        .is_some_and(|name| *name == tag.name.as_slice()) =>
+                {
+                    let _ = ignored.pop();
+                    return false;
                 }
                 _ => {}
             }
@@ -39,7 +38,7 @@ pub(crate) fn document_tokens(body: &[u8]) -> impl Iterator<Item = Token> {
         })
 }
 
-pub(crate) fn attribute<'a>(tag: &'a StartTag<()>, name: &[u8]) -> Option<&'a [u8]> {
+pub fn attribute<'a>(tag: &'a StartTag<()>, name: &[u8]) -> Option<&'a [u8]> {
     tag.attributes.get(name).map(|value| value.as_slice())
 }
 
@@ -47,7 +46,7 @@ pub(crate) fn attribute<'a>(tag: &'a StartTag<()>, name: &[u8]) -> Option<&'a [u
 /// tag predicate, e.g. only inline script elements without a src attribute.
 /// A capture may end during the text, but an unfinished opening tag is never
 /// emitted as a start tag by the tokenizer.
-pub(crate) fn find_raw_text<T>(
+pub fn find_raw_text<T>(
     body: &[u8],
     element: &[u8],
     mut select: impl FnMut(&StartTag<()>) -> bool,
@@ -78,7 +77,7 @@ pub(crate) fn find_raw_text<T>(
     }
 }
 
-pub(crate) fn is_inline_script(tag: &StartTag<()>) -> bool {
+pub fn is_inline_script(tag: &StartTag<()>) -> bool {
     attribute(tag, b"src").is_none()
         && attribute(tag, b"type").is_none_or(|value| {
             let value = value.trim_ascii();

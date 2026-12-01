@@ -320,12 +320,12 @@ pub(crate) fn has_anubis_challenge_scripts(body: &[u8]) -> bool {
     use crate::html::{attribute, document_tokens};
     use html5gum::Token;
 
-    let limit = body.len().min(64 * 1024);
-    let body = &body[..limit];
     // Numeric references may encode the ID itself. Named references cannot
     // encode the letters in "anubis"; otherwise avoid tokenizing normal pages.
     static CANDIDATE: std::sync::LazyLock<Option<regex::bytes::Regex>> =
         std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?i-u)anubis|&#").ok());
+    let limit = body.len().min(64 * 1024);
+    let body = &body[..limit];
     if !CANDIDATE
         .as_ref()
         .is_some_and(|candidate| candidate.is_match(body))
