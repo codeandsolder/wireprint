@@ -297,14 +297,14 @@ pub async fn capture_classified_response<R: AsyncBufRead + Send + 'static>(
     status: u16,
     deadline: Option<Instant>,
 ) -> ClassifiedResponse {
-    let captured = if !permits_response_body(status) {
+    let captured = if permits_response_body(status) {
+        capture_body(reader, &mut headers, limit, content_length, deadline).await
+    } else {
         CapturedBody {
             body: Vec::new(),
             error: None,
             truncated: false,
         }
-    } else {
-        capture_body(reader, &mut headers, limit, content_length, deadline).await
     };
     let evidence = if permits_response_body(status) {
         body_evidence(&headers, &captured.body)

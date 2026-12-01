@@ -52,7 +52,7 @@ pub fn h2_from_wreq_response(response: &wreq::Response) -> Option<H2ServerPrefac
 /// evidence rather than append duplicate provider signals. Remaining content
 /// codings must be removed from the supplied headers only when the caller
 /// actually decoded them. A replacement prefix does not carry a truncation
-/// flag, so any previous body_truncated value is cleared.
+/// flag, so any previous `body_truncated` value is cleared.
 ///
 /// # Errors
 ///
