@@ -128,7 +128,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
 
     let routing_future = async {
         match target_host.as_deref() {
-            Some(host) => Some(routing_resolver.capture(host).await),
+            Some(host) => Some(routing_resolver.capture(host, None).await),
             None => None,
         }
     };
@@ -206,7 +206,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         (Some(target_host), Some(final_host), Some(snapshot)) if target_host == final_host => {
             Some(snapshot)
         }
-        (_, Some(final_host), _) => Some(routing_resolver.capture(final_host).await),
+        (_, Some(final_host), _) => Some(routing_resolver.capture(final_host, None).await),
         _ => None,
     };
     let dns = final_host
@@ -262,7 +262,7 @@ async fn probe_one(context: &WreqProbeContext<'_>, target: &str) -> Observation 
         error: captured.error,
     };
     if let Some(collector) = routing_context_collector {
-        enrich_routing_context(&mut observation, collector).await;
+        enrich_routing_context(&mut observation, collector, None).await;
     }
     finalize_observation(observation)
 }

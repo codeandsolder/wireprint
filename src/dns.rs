@@ -8,6 +8,7 @@ use hickory_resolver::{
     lookup::Lookup,
     proto::rr::{RData, RecordType},
 };
+use tokio::time::Instant;
 use wreq::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::address_family::AddressFamily;
@@ -129,7 +130,11 @@ impl RoutingDnsSnapshotter {
         }
     }
 
-    pub(crate) async fn capture(&self, host: &str) -> RoutingDnsSnapshot {
+    pub(crate) async fn capture(
+        &self,
+        host: &str,
+        deadline: Option<Instant>,
+    ) -> RoutingDnsSnapshot {
         let observed_unix_ms = unix_ms();
         let canonical_host = normalize_dns_name(host);
         if let Ok(ip) = canonical_host.parse::<IpAddr>() {
@@ -163,8 +168,8 @@ impl RoutingDnsSnapshotter {
         // Independent query results carry their own aliases. LookupIp's A+AAAA
         // union erases the chain-to-address relationship on split CDN steering.
         let (a, aaaa) = tokio::join!(
-            bounded_route_lookup(resolver, host, RecordType::A),
-            bounded_route_lookup(resolver, host, RecordType::AAAA),
+            bounded_dns_lookup(resolver, host, RecordType::A, deadline),
+            bounded_dns_lookup(resolver, host, RecordType::AAAA, deadline),
         );
         let answers = [
             parse_dns_route_answer(&canonical_host, AddressFamily::Ipv4, a),
@@ -188,20 +193,27 @@ impl RoutingDnsSnapshotter {
     }
 }
 
-async fn bounded_route_lookup(
+pub(crate) async fn bounded_dns_lookup(
     resolver: &TokioResolver,
     host: &str,
     record_type: RecordType,
+    deadline: Option<Instant>,
 ) -> Result<Lookup, String> {
-    // Diagnostic lookups are independent of the actual connector. Bound each
-    // family by the configured DNS timeout so one cannot delay all evidence.
-    tokio::time::timeout(
-        resolver.options().timeout,
-        resolver.lookup(host.to_owned(), record_type),
-    )
-    .await
-    .map_err(|_| format!("{record_type} routing DNS lookup timed out"))?
-    .map_err(|error| error.to_string())
+    // A diagnostic query may have a shorter enclosing probe deadline.
+    let now = Instant::now();
+    let timeout = resolver.options().timeout;
+    let budget = deadline.map_or(timeout, |deadline| {
+        timeout.min(deadline.saturating_duration_since(now))
+    });
+    if budget.is_zero() {
+        return Err(format!(
+            "{record_type} routing DNS lookup deadline exhausted"
+        ));
+    }
+    tokio::time::timeout(budget, resolver.lookup(host.to_owned(), record_type))
+        .await
+        .map_err(|_| format!("{record_type} routing DNS lookup timed out"))?
+        .map_err(|error| error.to_string())
 }
 
 fn parse_dns_route_answer<E: std::fmt::Display>(
@@ -370,6 +382,38 @@ mod tests {
             Some("example.test.")
         );
         assert!(host_from_url("file:///tmp/test").is_none());
+    }
+
+    #[tokio::test]
+    async fn exhausted_deadline_retains_per_family_diagnostic_errors_without_network()
+    -> anyhow::Result<()> {
+        use hickory_resolver::{config::ResolverConfig, net::runtime::TokioRuntimeProvider};
+        let resolver = TokioResolver::builder_with_config(
+            ResolverConfig::default(),
+            TokioRuntimeProvider::default(),
+        )
+        .build()?;
+        let snapshotter = RoutingDnsSnapshotter {
+            resolver: Some(Arc::new(resolver)),
+            init_error: None,
+        };
+        let deadline = Instant::now();
+        let snapshot = snapshotter.capture("example.test.", Some(deadline)).await;
+        assert_eq!(snapshot.answers.len(), 2);
+        assert!(snapshot.answers.iter().all(|answer| {
+            answer.ips.is_empty()
+                && answer
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("deadline exhausted"))
+        }));
+        assert!(snapshot.error.is_some());
+        // Literal addresses need no diagnostic DNS traffic and remain useful
+        // even after the network deadline is exhausted.
+        let literal = snapshotter.capture("192.0.2.1", Some(deadline)).await;
+        assert_eq!(literal.answers[0].linked_ips, ["192.0.2.1"]);
+        assert!(literal.error.is_none());
+        Ok(())
     }
 
     #[tokio::test]

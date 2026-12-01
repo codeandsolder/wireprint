@@ -92,8 +92,10 @@ pub struct ResolvedHttpsTarget {
 }
 
 impl ResolvedHttpsTarget {
-    pub async fn capture_dns(&self) -> DnsProvenance {
-        let routing = RoutingDnsSnapshotter::new().capture(&self.host).await;
+    pub async fn capture_dns(&self, deadline: Option<Instant>) -> DnsProvenance {
+        let routing = RoutingDnsSnapshotter::new()
+            .capture(&self.host, deadline)
+            .await;
         DnsProvenance {
             classifier: DNS_CAPTURE_VERSION.into(),
             host: self.host.trim_end_matches('.').to_ascii_lowercase(),

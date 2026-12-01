@@ -348,7 +348,7 @@ async fn run_routing_context(args: RoutingContextArgs) -> Result<()> {
     for address in args.addresses {
         println!(
             "{}",
-            serde_json::to_string(&collector.collect(address).await)?
+            serde_json::to_string(&collector.collect(address, None).await)?
         );
     }
     Ok(())
