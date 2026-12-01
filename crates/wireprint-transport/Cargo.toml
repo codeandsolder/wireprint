@@ -18,7 +18,7 @@ anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "4848675b1c02e838ca40b6a4d5fbd07990805587" }
-wreq-util = { git = "https://github.com/codeandsolder/cargo-patches.git", tag = "wreq-util-v0.0.5", features = ["tokio-rt", "emulation-serde"] }
+wreq-util = { git = "https://github.com/codeandsolder/cargo-patches.git", tag = "wreq-util-v0.0.6", features = ["tokio-rt", "emulation-serde"] }
 
 [lints]
 workspace = true
