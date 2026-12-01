@@ -1,13 +1,6 @@
-use crate::model::{Header, PathElement, PathElementRole};
+use crate::model::{Header, PathElement, PathElementRole, header_values};
 
 pub const PATH_CLASSIFIER_VERSION: &str = "builtin-path-v14";
-
-fn header_values<'a>(headers: &'a [Header], name: &str) -> impl Iterator<Item = &'a str> {
-    headers
-        .iter()
-        .filter(move |header| header.name.eq_ignore_ascii_case(name))
-        .map(|header| header.value.as_str())
-}
 
 fn has_header(headers: &[Header], name: &str) -> bool {
     header_values(headers, name).next().is_some()
@@ -73,10 +66,15 @@ fn has_header_prefix(headers: &[Header], prefix: &str) -> bool {
 }
 
 fn joined_header_values(headers: &[Header], name: &str) -> String {
-    header_values(headers, name)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
+    let mut joined = String::new();
+    for (index, value) in header_values(headers, name).enumerate() {
+        if index != 0 {
+            joined.push(' ');
+        }
+        joined.push_str(value);
+    }
+    joined.make_ascii_lowercase();
+    joined
 }
 
 fn has_header_value(headers: &[Header], name: &str, value: &str) -> bool {
@@ -337,9 +335,9 @@ pub(crate) fn has_anubis_challenge_scripts(body: &[u8]) -> bool {
     let mut version = false;
     let mut challenge = false;
     for captures in script.captures_iter(&text) {
-        match captures.get(1).map(|id| id.as_str().to_ascii_lowercase()) {
-            Some(id) if id == "anubis_version" => version = true,
-            Some(id) if id == "anubis_challenge" => challenge = true,
+        match captures.get(1).map(|id| id.as_str()) {
+            Some(id) if id.eq_ignore_ascii_case("anubis_version") => version = true,
+            Some(id) if id.eq_ignore_ascii_case("anubis_challenge") => challenge = true,
             _ => {}
         }
         if version && challenge {
@@ -381,8 +379,12 @@ fn has_cookie(cookies: &[String], name: &str) -> bool {
 }
 
 fn has_cookie_prefix(cookies: &[String], prefix: &str) -> bool {
-    let prefix = prefix.to_ascii_lowercase();
-    cookies.iter().any(|cookie| cookie.starts_with(&prefix))
+    cookies.iter().any(|cookie| {
+        cookie
+            .as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(prefix.as_bytes()))
+    })
 }
 
 fn looks_like_f5_asm_ts_cookie(name: &str) -> bool {
@@ -613,9 +615,7 @@ pub fn detect_path_elements(headers: &[Header]) -> Vec<PathElement> {
     if server.contains("akamaighost")
         || has_header(headers, "akamai-grn")
         || has_header(headers, "akamai-request-bc")
-        || headers
-            .iter()
-            .any(|header| header.name.to_ascii_lowercase().starts_with("x-akamai"))
+        || has_header_prefix(headers, "x-akamai")
     {
         add(
             &mut elements,
@@ -1787,9 +1787,7 @@ pub fn detect_path_elements(headers: &[Header]) -> Vec<PathElement> {
             "marker:datadome",
         );
     }
-    if headers
-        .iter()
-        .any(|header| header.name.to_ascii_lowercase().starts_with("x-px"))
+    if has_header_prefix(headers, "x-px")
         || has_cookie(&cookies, "_px3")
         || has_cookie(&cookies, "_pxvid")
         || has_cookie(&cookies, "_pxhd")

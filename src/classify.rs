@@ -1,14 +1,9 @@
-use crate::model::{Header, Outcome, OutcomeKind};
+use crate::model::{Header, Outcome, OutcomeKind, header_values};
 use crate::path::has_anubis_challenge_scripts;
 use regex::Regex;
 use std::sync::LazyLock;
 
-fn header_values<'a>(headers: &'a [Header], name: &str) -> impl Iterator<Item = &'a str> {
-    headers
-        .iter()
-        .filter(move |header| header.name.eq_ignore_ascii_case(name))
-        .map(|header| header.value.as_str())
-}
+pub const OUTCOME_CLASSIFIER_VERSION: &str = "builtin-v8";
 
 // Prefer first-party action markers over generic HTTP status heuristics.
 fn explicit_vendor_challenge(headers: &[Header], body: &[u8], lower: &str) -> Option<Outcome> {
@@ -61,14 +56,46 @@ fn explicit_vendor_challenge(headers: &[Header], body: &[u8], lower: &str) -> Op
 /// Match visible template phrases across harmless line wrapping without
 /// requiring one exact whitespace layout. Only invoked for rare gate candidates.
 fn has_normalized_phrase(body: &str, phrase: &str) -> bool {
-    body.contains(phrase)
-        || (phrase.split_whitespace().all(|word| body.contains(word))
-            && body
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .contains(phrase))
+    if body.contains(phrase) {
+        return true;
+    }
+    // Callers supply phrases with single ASCII spaces. Searching the
+    // normalized token stream must preserve substring (not word-boundary)
+    // semantics at the two ends of the phrase.
+    let Some((first, tail)) = phrase.split_once(' ') else {
+        return false;
+    };
+    let (middle, last) = tail.rsplit_once(' ').unwrap_or(("", tail));
+    if !body.contains(first) || !body.contains(last) {
+        return false;
+    }
+    let mut tokens = body.split_whitespace();
+    while let Some(token) = tokens.next() {
+        if !token.ends_with(first) {
+            continue;
+        }
+        let mut following = tokens.clone();
+        if (middle.is_empty() || middle.split(' ').all(|word| following.next() == Some(word)))
+            && following
+                .next()
+                .is_some_and(|candidate| candidate.starts_with(last))
+        {
+            return true;
+        }
+    }
+    false
 }
+
+static RECAPTCHA_TITLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?s)<title(?:\s[^>]*)?>\s*checking\s+your\s+browser\s*-\s*recaptcha\s*</title>")
+        .ok()
+});
+static RECAPTCHA_BASE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r#"<base\s+[^>]*\bhref\s*=\s*["']https://www\.google\.com/recaptcha/challengepage/["']"#,
+    )
+    .ok()
+});
 
 // Additional browser verification interstitials from preserved main-frame HTML.
 // These are action classifications, not claims about the TLS peer or a vendor.
@@ -108,14 +135,12 @@ fn archived_browser_gate(lower: &str) -> Option<Outcome> {
     // of normal forms and articles. The regexes are evaluated only after
     // the rare product bootstrap marker is observed.
     if lower.contains("recaptchachallengepageui")
-        && Regex::new(
-            r"(?s)<title(?:\s[^>]*)?>\s*checking\s+your\s+browser\s*-\s*recaptcha\s*</title>",
-        )
-        .is_ok_and(|title| title.is_match(lower))
-        && Regex::new(
-            r#"<base\s+[^>]*\bhref\s*=\s*["']https://www\.google\.com/recaptcha/challengepage/["']"#,
-        )
-        .is_ok_and(|base| base.is_match(lower))
+        && RECAPTCHA_TITLE
+            .as_ref()
+            .is_some_and(|title| title.is_match(lower))
+        && RECAPTCHA_BASE
+            .as_ref()
+            .is_some_and(|base| base.is_match(lower))
     {
         return Some(outcome(
             OutcomeKind::Challenge,
@@ -293,11 +318,10 @@ fn corpus_document_gate(status: u16, lower: &str) -> Option<Outcome> {
 
 #[must_use = "the response classification is returned rather than stored"]
 pub fn classify_response(status: u16, headers: &[Header], body: &[u8]) -> Outcome {
-    let body = String::from_utf8_lossy(body);
-    let lower = body.to_ascii_lowercase();
+    let lower = String::from_utf8_lossy(body).to_ascii_lowercase();
     let mut evidence = Vec::new();
 
-    if let Some(action) = explicit_vendor_challenge(headers, body.as_bytes(), &lower) {
+    if let Some(action) = explicit_vendor_challenge(headers, body, &lower) {
         return action;
     }
     if let Some(action) = archived_browser_gate(&lower) {
@@ -380,7 +404,64 @@ pub fn classify_response(status: u16, headers: &[Header], body: &[u8]) -> Outcom
 fn outcome(kind: OutcomeKind, evidence: Vec<String>) -> Outcome {
     Outcome {
         kind,
-        classifier: "builtin-v7".into(),
+        classifier: OUTCOME_CLASSIFIER_VERSION.into(),
         evidence,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phrase_matching_matches_whitespace_normalized_substring_oracle() {
+        // Cover prefix/suffix substrings, repeated partial matches, Unicode
+        // whitespace and non-ASCII text without normalizing the entire body.
+        let words = ["", "aaa", "aaaa", "a", "b", "bb", "éa", "bł", "ab"];
+        let spaces = [" ", "\t", "\r\n", "\u{a0}", "\u{2003}"];
+        let phrases = ["a", "a b", "aaa b", "a a b", "b a", "éa b", "aaa aaa"];
+        for left in words {
+            for middle in words {
+                for right in words {
+                    for space in spaces {
+                        let body = format!("{left}{space}{middle}{space}{right}");
+                        let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+                        for phrase in phrases {
+                            assert_eq!(
+                                has_normalized_phrase(&body, phrase),
+                                body.contains(phrase) || normalized.contains(phrase),
+                                "{body:?} {phrase:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn anubis_outcome_and_path_share_the_raw_byte_scan_boundary() {
+        let marker = br#"<script id="anubis_version"></script><script id="anubis_challenge">"#;
+        let mut body = vec![0xff; 64 * 1024 - marker.len()];
+        body.extend_from_slice(marker);
+        assert_eq!(
+            classify_response(200, &[], &body).kind,
+            OutcomeKind::Challenge
+        );
+        assert!(
+            crate::path::detect_path_elements_with_body(&[], &body)
+                .iter()
+                .any(|element| element.product == "anubis")
+        );
+        body.insert(0, 0xff);
+        assert_eq!(
+            classify_response(200, &[], &body).kind,
+            OutcomeKind::ContentLike
+        );
+        assert!(
+            !crate::path::detect_path_elements_with_body(&[], &body)
+                .iter()
+                .any(|element| element.product == "anubis")
+        );
     }
 }

@@ -39,7 +39,7 @@ pub use wireprint_transport as transport;
 
 pub use address_family::AddressFamily;
 pub use cf_ray::{CF_RAY_PROVENANCE_VERSION, detect_cf_ray_provenance};
-pub use classify::classify_response;
+pub use classify::{OUTCOME_CLASSIFIER_VERSION, classify_response};
 #[cfg(feature = "active-probes")]
 pub use dns::DNS_CAPTURE_VERSION;
 pub use fusion::{ENDPOINT_FUSION_VERSION, assess_endpoint};
