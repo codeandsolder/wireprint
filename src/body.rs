@@ -67,7 +67,9 @@ fn media(headers: &[Header]) -> Media {
     Media::Text
 }
 
-/// Captured bytes and their representation state. Original response headers
+/// Captured bytes and their representation state.
+///
+/// Original response headers
 /// can describe a compressed wire representation even if a browser supplied
 /// decoded bytes; the capture owner, not those headers, knows the state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,14 +81,14 @@ pub enum BodyPrefix<'a> {
 }
 
 impl<'a> BodyPrefix<'a> {
-    #[must_use]
+    #[must_use = "the returned slice describes the captured representation"]
     pub const fn bytes(self) -> &'a [u8] {
         match self {
             Self::Decoded(bytes) | Self::Opaque(bytes) => bytes,
         }
     }
 
-    #[must_use]
+    #[must_use = "the returned slice describes the captured representation"]
     pub const fn decoded_bytes(self) -> &'a [u8] {
         match self {
             Self::Decoded(bytes) => bytes,
