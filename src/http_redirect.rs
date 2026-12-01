@@ -109,7 +109,7 @@ mod tests {
     fn only_unambiguous_http_redirects_are_followable() -> Result<()> {
         let base = Url::parse("https://example.test/a")?;
         let mut headers = HeaderMap::new();
-        headers.insert(header::LOCATION, HeaderValue::from_static("/b#fragment"));
+        let _ = headers.insert(header::LOCATION, HeaderValue::from_static("/b#fragment"));
         assert_eq!(
             next_url(&base, 302, &headers).as_ref().map(Url::as_str),
             Some("https://example.test/b")
@@ -117,14 +117,14 @@ mod tests {
         for code in [200, 300, 304, 305, 306, 309] {
             assert!(next_url(&base, code, &headers).is_none());
         }
-        headers.append(header::LOCATION, HeaderValue::from_static("/c"));
+        let _ = headers.append(header::LOCATION, HeaderValue::from_static("/c"));
         assert!(next_url(&base, 302, &headers).is_none());
         for location in [
             "ftp://example.test/",
             "https://user:pass@example.test/",
             "mailto:a@example.test",
         ] {
-            headers.insert(header::LOCATION, HeaderValue::from_str(location)?);
+            let _ = headers.insert(header::LOCATION, HeaderValue::from_str(location)?);
             assert!(next_url(&base, 302, &headers).is_none());
         }
         Ok(())
