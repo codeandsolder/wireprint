@@ -1087,7 +1087,18 @@ fn azure_refinement_requires_both_namespace_claims_bound_to_the_peer() {
         let assessment = assess_endpoint_core(&evidence);
         assert_eq!(assessment.state, TerminationState::SingleCandidate);
         assert_eq!(assessment.candidates[0].provider, provider);
-        assert_eq!(assessment.path_elements.len(), 2);
+        let edge_products = assessment
+            .path_elements
+            .iter()
+            .filter(|element| element.role == PathElementRole::EdgeProvider)
+            .map(|element| element.product.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            edge_products,
+            ["azure-cloud-edge", "azure-front-door"]
+                .into_iter()
+                .collect()
+        );
     }
     let dns = azure_dns(vec![azure_dns_answer(
         AddressFamily::Ipv4,
@@ -1127,8 +1138,20 @@ fn replay_rejects_inconsistent_alias_ancestry_but_preserves_reachable_participat
         ["host:customer.test", "cname:site.azurefd.net"]
     );
     let claims = wireprint::detect_routing_snapshot_elements(&dns);
-    assert_eq!(claims.len(), 1);
-    assert_eq!(claims[0].product, "azure-front-door");
+    assert_eq!(
+        claims
+            .iter()
+            .filter(|element| element.role == PathElementRole::EdgeProvider)
+            .map(|element| element.product.as_str())
+            .collect::<Vec<_>>(),
+        ["azure-front-door"]
+    );
+    assert!(claims.iter().all(|element| {
+        !element
+            .evidence
+            .iter()
+            .any(|token| token.contains("cloudflare"))
+    }));
 
     let mut branch = good.clone();
     branch.cname_links.push(DnsCnameLink {

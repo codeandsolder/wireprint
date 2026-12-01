@@ -539,6 +539,18 @@ impl Observation {
         signals
     }
 
+    /// Recompute when the underlying DNS graph is available. Otherwise the
+    /// normalized participation claims are the only captured routing evidence.
+    pub(crate) fn current_routing_elements(&self) -> Vec<PathElement> {
+        self.dns
+            .as_ref()
+            .filter(|dns| !dns.routing_answers.is_empty())
+            .map_or_else(
+                || self.routing_elements.clone(),
+                crate::routing::detect_routing_snapshot_elements,
+            )
+    }
+
     /// Retain the original snapshot for replay, but never derive endpoint
     /// context from a snapshot for a different or unidentified resource.
     fn bound_routing_context(&self) -> Vec<RoutingContext> {
@@ -578,10 +590,7 @@ impl From<&Observation> for EndpointEvidence {
                     dns.routing_snapshot_binding(observation.selected_endpoint.as_deref())
                 }),
             response_elements: observation.path_elements.clone(),
-            routing_elements: observation.dns.as_ref().map_or_else(
-                || observation.routing_elements.clone(),
-                crate::routing::detect_routing_snapshot_elements,
-            ),
+            routing_elements: observation.current_routing_elements(),
             routing_bound_evidence: observation.dns.as_ref().map_or_default(|dns| {
                 dns.bound_routing_evidence(observation.selected_endpoint.as_deref())
             }),
