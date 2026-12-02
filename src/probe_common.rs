@@ -417,7 +417,7 @@ mod tests {
             assert_eq!(captured.body, b"hello world");
             assert!(captured.error.is_none());
             assert!(!captured.truncated);
-            assert!(headers.is_empty());
+            assert_eq!(headers, [] as [Header; 0]);
         }
         Ok(())
     }

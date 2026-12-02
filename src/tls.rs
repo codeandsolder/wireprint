@@ -859,6 +859,7 @@ mod tests {
         let state = state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
         assert_eq!(state.events.len(), MAX_CAPTURE_EVENTS);
         assert!(state.incomplete);
+        drop(state);
         Ok(())
     }
 
@@ -926,13 +927,10 @@ mod tests {
     }
 
     fn hs(message_type: u8, body: &[u8]) -> Vec<u8> {
-        let length = body.len() as u32;
-        let mut out = vec![
-            message_type,
-            ((length >> 16) & 0xff) as u8,
-            ((length >> 8) & 0xff) as u8,
-            (length & 0xff) as u8,
-        ];
+        let length = u32::try_from(body.len()).expect("fixture length fits u32");
+        assert!(length <= 0x00ff_ffff, "handshake body must fit a u24");
+        let mut out = vec![message_type];
+        out.extend_from_slice(&length.to_be_bytes()[1..]);
         out.extend_from_slice(body);
         out
     }
@@ -940,7 +938,11 @@ mod tests {
     fn extension(id: u16, value: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        out.extend_from_slice(
+            &u16::try_from(value.len())
+                .expect("extension length fits u16")
+                .to_be_bytes(),
+        );
         out.extend_from_slice(value);
         out
     }
@@ -948,7 +950,11 @@ mod tests {
     fn extension_vector(entries: &[Vec<u8>]) -> Vec<u8> {
         let body = entries.concat();
         let mut out = Vec::new();
-        out.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        out.extend_from_slice(
+            &u16::try_from(body.len())
+                .expect("extension vector length fits u16")
+                .to_be_bytes(),
+        );
         out.extend(body);
         out
     }
@@ -1166,7 +1172,11 @@ mod tests {
         let alpn = extension(16, &[0, 3, 2, b'h', b'2']);
         let server_name = extension(0, &[]);
         let body = extension_vector(&[alpn, server_name]);
-        let parsed = parse_encrypted_extensions(body.len() as u32, &body).unwrap();
+        let parsed = parse_encrypted_extensions(
+            u32::try_from(body.len()).expect("fixture length fits u32"),
+            &body,
+        )
+        .unwrap();
         assert_eq!(non_grease_ids(&parsed.extensions), vec![16, 0]);
         assert_eq!(parsed.alpn.as_deref(), Some("h2"));
     }
@@ -1183,8 +1193,15 @@ mod tests {
         body.extend_from_slice(&3u16.to_be_bytes());
         body.extend_from_slice(&[9, 8, 7]);
         body.extend(extension_vector(&[grease, early_data]));
-        let shape = parse_new_session_ticket(body.len() as u32, &body).unwrap();
-        assert_eq!(shape.length, body.len() as u32);
+        let shape = parse_new_session_ticket(
+            u32::try_from(body.len()).expect("fixture length fits u32"),
+            &body,
+        )
+        .unwrap();
+        assert_eq!(
+            shape.length,
+            u32::try_from(body.len()).expect("fixture length fits u32")
+        );
         assert_eq!(shape.lifetime_hint, 64801);
         assert_eq!(shape.lifetime_bucket_60s, 64800);
         assert_eq!(shape.nonce_length, 1);
