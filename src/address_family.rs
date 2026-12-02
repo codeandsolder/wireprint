@@ -54,8 +54,14 @@ mod tests {
             AddressFamily::Ipv6.filter(addresses),
             [addresses[0], addresses[2]]
         );
-        assert!(AddressFamily::Ipv6.filter([addresses[1]]).is_empty());
-        assert!(AddressFamily::Ipv4.filter([addresses[0]]).is_empty());
+        assert_eq!(
+            AddressFamily::Ipv6.filter([addresses[1]]),
+            [] as [std::net::SocketAddr; 0]
+        );
+        assert_eq!(
+            AddressFamily::Ipv4.filter([addresses[0]]),
+            [] as [std::net::SocketAddr; 0]
+        );
     }
 
     #[test]

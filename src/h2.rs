@@ -511,7 +511,7 @@ mod tests {
             preface.exact_match.as_ref().unwrap().name,
             "nginx-classic-default-preface"
         );
-        assert!(provider_signals(&preface).is_empty());
+        assert_eq!(provider_signals(&preface), [] as [ProviderSignal; 0]);
     }
 
     #[test]
@@ -549,7 +549,7 @@ mod tests {
             preface.family_matches[0].name,
             "nginx-h2-classic-preface-shape"
         );
-        assert!(provider_signals(&preface).is_empty());
+        assert_eq!(provider_signals(&preface), [] as [ProviderSignal; 0]);
     }
 
     #[test]
@@ -566,13 +566,13 @@ mod tests {
             [H2ControlFrame::Settings, H2ControlFrame::WindowUpdate]
         );
         assert!(preface.exact_match.is_none());
-        assert!(provider_signals(&preface).is_empty());
+        assert_eq!(provider_signals(&preface), [] as [ProviderSignal; 0]);
     }
 
     #[test]
     fn no_peer_settings_means_no_invented_control_order() {
         let preface = classify_h2_preface(false, Vec::new(), None, None, false);
-        assert!(preface.control_order.is_empty());
+        assert_eq!(preface.control_order, [] as [H2ControlFrame; 0]);
         assert!(preface.exact_match.is_none());
     }
 }
