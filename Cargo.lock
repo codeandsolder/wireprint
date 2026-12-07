@@ -1321,7 +1321,7 @@ dependencies = [
 [[package]]
 name = "octets"
 version = "0.3.7"
-source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=fb68518e9ec242e9e0dcbc4cd7bcecb6679d291f#fb68518e9ec242e9e0dcbc4cd7bcecb6679d291f"
+source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=e3e52bd7254439377968a8f575a1cfb52891aad2#e3e52bd7254439377968a8f575a1cfb52891aad2"
 
 [[package]]
 name = "once_cell"
@@ -1453,7 +1453,7 @@ dependencies = [
 [[package]]
 name = "quiche"
 version = "0.30.0"
-source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=fb68518e9ec242e9e0dcbc4cd7bcecb6679d291f#fb68518e9ec242e9e0dcbc4cd7bcecb6679d291f"
+source = "git+https://github.com/codeandsolder/quiche-fast.git?rev=e3e52bd7254439377968a8f575a1cfb52891aad2#e3e52bd7254439377968a8f575a1cfb52891aad2"
 dependencies = [
  "bytes",
  "either",
