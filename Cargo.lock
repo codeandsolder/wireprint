@@ -2409,7 +2409,7 @@ dependencies = [
 [[package]]
 name = "wreq-util"
 version = "0.2.1"
-source = "git+https://github.com/codeandsolder/wreq-util-exp.git?rev=22a49ad0e5539c2114c6497b8ef1117ce66a765a#22a49ad0e5539c2114c6497b8ef1117ce66a765a"
+source = "git+https://github.com/codeandsolder/wreq-util-exp.git?rev=565df1c425580b3f9d8fa427065b1896243380ac#565df1c425580b3f9d8fa427065b1896243380ac"
 dependencies = [
  "brotli",
  "flate2",
