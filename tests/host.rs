@@ -421,10 +421,9 @@ fn tls_shape_for_other_provider_cannot_create_conflict() {
     let host = aggregate_host("example.test", &rows, HostAggregationConfig::default());
     assert_eq!(host.current_provider_set, vec!["cloudflare"]);
     assert_eq!(host.historical_provider_set, vec!["cloudflare"]);
-    assert!(
-        host.current_memberships[0]
-            .current_corroborating_channels
-            .is_empty()
+    assert_eq!(
+        host.current_memberships[0].current_corroborating_channels,
+        [] as [ProviderEvidenceChannel; 0]
     );
 }
 

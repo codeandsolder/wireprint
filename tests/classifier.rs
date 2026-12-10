@@ -98,8 +98,8 @@ fn normalization_collapses_reddit_challenge_tokens() {
 
 #[test]
 fn normalization_collapses_datadome_ephemeral_tokens() {
-    let a = br#"var dd={'cid':'AHrlqAAAAAMA-one','cookie':'abc~123','e':'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}"#;
-    let b = br#"var dd={'cid':'AHrlqAAAAAMA-two','cookie':'xyz~789','e':'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'}"#;
+    let a = br"var dd={'cid':'AHrlqAAAAAMA-one','cookie':'abc~123','e':'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}";
+    let b = br"var dd={'cid':'AHrlqAAAAAMA-two','cookie':'xyz~789','e':'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'}";
     assert_eq!(
         wireprint::normalize_response_template(a),
         wireprint::normalize_response_template(b)
@@ -271,9 +271,9 @@ fn edgeone_integration_or_branding_alone_is_not_an_active_captcha() {
 
 #[test]
 fn imperva_browser_interruption_page_is_a_challenge_not_content() {
-    let body = br#"<title>Pardon Our Interruption</title><h1>Pardon Our Interruption</h1>
+    let body = br"<title>Pardon Our Interruption</title><h1>Pardon Our Interruption</h1>
 <h3>Please stand by</h3><p>As you were browsing something about your browser made
-us think you were a bot. There are a few reasons this might happen:</p>"#;
+us think you were a bot. There are a few reasons this might happen:</p>";
     let out = classify_response(200, &[], body);
     assert_eq!(out.kind, OutcomeKind::Challenge);
     assert_eq!(out.evidence, ["body:pardon-interruption+bot-browser-check"]);
@@ -334,10 +334,10 @@ fn turnstile_in_denied_verify_human_gate_is_challenge_not_generic_block() {
 
 #[test]
 fn browser_security_verification_interstitial_is_not_content() {
-    let body = br#"<title>Security Verification</title>
+    let body = br"<title>Security Verification</title>
 <h1>Security verification in progress. Please wait while we verify your
 browser to protect against automated access.</h1>
-<h2>Verifying connection...</h2>"#;
+<h2>Verifying connection...</h2>";
     let out = classify_response(200, &[], body);
     assert_eq!(out.kind, OutcomeKind::Challenge);
     assert_eq!(
@@ -395,10 +395,10 @@ fn documented_header_action_remains_more_specific_than_corpus_body_gate() {
 
 #[test]
 fn client_challenge_javascript_gate_requires_context() {
-    let body = br#"<html><head><title>Client Challenge</title></head><body><noscript>
+    let body = br"<html><head><title>Client Challenge</title></head><body><noscript>
     <p>JavaScript is disabled in your browser.</p>
     <p>Please enable JavaScript to proceed.</p>
-    </noscript></body></html>"#;
+    </noscript></body></html>";
     let out = classify_response(200, &[], body);
     assert_eq!(out.kind, OutcomeKind::Challenge);
     assert_eq!(out.evidence, ["body:client-challenge+javascript-gate"]);
@@ -454,10 +454,10 @@ fn hcdn_brand_script_and_browser_wording_alone_are_not_gate_evidence() {
 
 #[test]
 fn custom_security_verification_javascript_robot_check_is_challenge() {
-    let body = br#"<html><title>Security Verification</title>
+    let body = br"<html><title>Security Verification</title>
 <h1>JavaScript is disabled</h1>
 <p>In order to continue, we need to verify that you are not a robot.</p>
-<p>This requires JavaScript. Enable JavaScript and then reload the page.</p></html>"#;
+<p>This requires JavaScript. Enable JavaScript and then reload the page.</p></html>";
     let out = classify_response(405, &[], body);
     assert_eq!(out.kind, OutcomeKind::Challenge);
     assert_eq!(out.classifier, "builtin-v10");
@@ -610,14 +610,14 @@ fn datadome_device_check_and_captcha_are_different_actions() {
 #[test]
 fn datadome_sdk_article_and_incomplete_shells_are_not_active_challenges() {
     let bodies = [
-        r#"<article>Why does captcha-delivery.com appear in a network log?</article>"#,
+        r"<article>Why does captcha-delivery.com appear in a network log?</article>",
         r#"<script src="https://ct.captcha-delivery.com/tags.js"></script>"#,
-        r#"<p>Please enable JS and disable any ad blocker</p>"#,
-        r#"<script>var dd={'rt':'i','host':'geo.captcha-delivery.com'};</script>"#,
-        r#"<script>var dd={'rt':'i','host':'other.example'};</script><p>Please enable JS and disable any ad blocker</p>"#,
-        r#"<script>var dd={'rt':'x','host':'geo.captcha-delivery.com'};</script><p>Please enable JS and disable any ad blocker</p>"#,
-        r#"<script>var dd={'rt':'i','host':'evilcaptcha-delivery.com'};</script><p>Please enable JS and disable any ad blocker</p>"#,
-        r#"<script>const ddd={'rt':'i','host':'geo.captcha-delivery.com'};</script><p>Please enable JS and disable any ad blocker</p>"#,
+        r"<p>Please enable JS and disable any ad blocker</p>",
+        r"<script>var dd={'rt':'i','host':'geo.captcha-delivery.com'};</script>",
+        r"<script>var dd={'rt':'i','host':'other.example'};</script><p>Please enable JS and disable any ad blocker</p>",
+        r"<script>var dd={'rt':'x','host':'geo.captcha-delivery.com'};</script><p>Please enable JS and disable any ad blocker</p>",
+        r"<script>var dd={'rt':'i','host':'evilcaptcha-delivery.com'};</script><p>Please enable JS and disable any ad blocker</p>",
+        r"<script>const ddd={'rt':'i','host':'geo.captcha-delivery.com'};</script><p>Please enable JS and disable any ad blocker</p>",
     ];
     for body in bodies {
         let result = classify_response(200, &[], body.as_bytes());
@@ -632,7 +632,7 @@ fn authenticated_vendor_action_precedes_datadome_document_gate() {
         name: "X-Amzn-Waf-Action".into(),
         value: "captcha".into(),
     }];
-    let body = br#"<p>Please enable JS and disable any ad blocker</p><script>var dd={'rt':'i','host':'geo.captcha-delivery.com'};</script>"#;
+    let body = br"<p>Please enable JS and disable any ad blocker</p><script>var dd={'rt':'i','host':'geo.captcha-delivery.com'};</script>";
     let result = classify_response(405, &headers, body);
     assert_eq!(result.kind, OutcomeKind::Captcha);
     assert_eq!(result.evidence, ["header:x-amzn-waf-action=captcha"]);
@@ -675,7 +675,7 @@ fn datadome_service_requires_actual_unambiguous_body_class() {
     for html in [
         "<p>Learn about dd-response-page--hard-block</p>",
         "<div class='dd-response-page--captcha'>Widget</div>",
-        "<style>body.dd-response-page--device-check {display:block}</style>",
+        "<style>body.dd-response-page--device-check { display: block }</style>",
         "<body data-class='dd-response-page--hard-block'>Ordinary</body>",
         "<body class='dd-response-page--hard-block dd-response-page--captcha'>Conflict</body>",
         "<body class='dd-response-page--hard-blockish'>Unrelated</body>",
@@ -703,9 +703,9 @@ fn documented_vendor_header_precedes_datadome_service_class() {
 
 #[test]
 fn structural_html_markers_ignore_inert_and_lookalike_markup() {
-    let anubis = r#"<script id=anubis_version></script><script id=anubis_challenge></script>"#;
-    let recaptcha = r#"<title>Checking your browser - reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>"#;
-    let datadome = r#"<body class=dd-response-page--hard-block>"#;
+    let anubis = r"<script id=anubis_version></script><script id=anubis_challenge></script>";
+    let recaptcha = r"<title>Checking your browser - reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>";
+    let datadome = r"<body class=dd-response-page--hard-block>";
     for markup in [anubis, recaptcha, datadome] {
         for wrapper in [
             "<!--{}-->",
@@ -733,15 +733,15 @@ fn structural_html_markers_ignore_inert_and_lookalike_markup() {
     for body in [
         r#"<script data-id="anubis_version"></script><script data-id="anubis_challenge"></script>"#,
         r#"<script title="id='anubis_version'"></script><script title="id='anubis_challenge'"></script>"#,
-        r#"<script id=ordinary id=anubis_version></script><script id=anubis_challenge></script>"#,
-        r#"<script src=x id=anubis_version></script><script id=anubis_challenge></script>"#,
+        r"<script id=ordinary id=anubis_version></script><script id=anubis_challenge></script>",
+        r"<script src=x id=anubis_version></script><script id=anubis_challenge></script>",
         r#"<body title=" class='dd-response-page--hard-block'">"#,
-        r#"<body class=ordinary class=dd-response-page--hard-block>"#,
-        r#"<title>Checking your browser - reCAPTCHA</title><base data-href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>"#,
+        r"<body class=ordinary class=dd-response-page--hard-block>",
+        r"<title>Checking your browser - reCAPTCHA</title><base data-href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>",
         r#"<title>Checking your browser - reCAPTCHA</title><base title=" href='https://www.google.com/recaptcha/challengepage/'"><script>RecaptchaChallengePageUi</script>"#,
-        r#"<title>Checking your browser - reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script type=application/json>RecaptchaChallengePageUi</script>"#,
-        r#"<p>Please enable JS and disable any ad blocker</p><script src=ordinary.js></script><!-- var dd={rt:'i',host:'geo.captcha-delivery.com'}; -->"#,
-        r#"<p>Please enable JS and disable any ad blocker</p><script type=application/json>var dd={rt:'i',host:'geo.captcha-delivery.com'};</script>"#,
+        r"<title>Checking your browser - reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script type=application/json>RecaptchaChallengePageUi</script>",
+        r"<p>Please enable JS and disable any ad blocker</p><script src=ordinary.js></script><!-- var dd={rt:'i',host:'geo.captcha-delivery.com'}; -->",
+        r"<p>Please enable JS and disable any ad blocker</p><script type=application/json>var dd={rt:'i',host:'geo.captcha-delivery.com'};</script>",
     ] {
         assert_eq!(
             classify_response(200, &[], body.as_bytes()).kind,
@@ -760,9 +760,9 @@ fn structural_html_markers_ignore_inert_and_lookalike_markup() {
 #[test]
 fn structural_html_markers_accept_normal_html_attribute_syntax() {
     for body in [
-        r#"<SCRIPT title='a > b' ID=anubis_version></SCRIPT><script id=anubis_challenge>"#,
-        r#"<script id=&#97;nubis_version></script><script id=anubis&lowbar;challenge></script>"#,
-        r#"<template><script id=ordinary></script></template><script id=anubis_version></script><script id=anubis_challenge>"#,
+        r"<SCRIPT title='a > b' ID=anubis_version></SCRIPT><script id=anubis_challenge>",
+        r"<script id=&#97;nubis_version></script><script id=anubis&lowbar;challenge></script>",
+        r"<template><script id=ordinary></script></template><script id=anubis_version></script><script id=anubis_challenge>",
     ] {
         assert_eq!(
             classify_response(200, &[], body.as_bytes()).kind,
@@ -777,7 +777,7 @@ fn structural_html_markers_accept_normal_html_attribute_syntax() {
         );
     }
     for body in [
-        r#"<BODY CLASS=dd-response-page--hard-block>"#,
+        r"<BODY CLASS=dd-response-page--hard-block>",
         r#"<body title="x > y" class='main &#100;d-response-page--hard-block'>"#,
     ] {
         assert_eq!(
@@ -786,7 +786,7 @@ fn structural_html_markers_accept_normal_html_attribute_syntax() {
             "{body}"
         );
     }
-    let recaptcha = br#"<title>Checking your browser &#45; reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>"#;
+    let recaptcha = br"<title>Checking your browser &#45; reCAPTCHA</title><base href=https://www.google.com/recaptcha/challengepage/><script>RecaptchaChallengePageUi</script>";
     assert_eq!(
         classify_response(200, &[], recaptcha).kind,
         OutcomeKind::Challenge
@@ -795,7 +795,7 @@ fn structural_html_markers_accept_normal_html_attribute_syntax() {
 
 #[test]
 fn body_markers_respect_representation_but_header_actions_remain_authoritative() {
-    let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
+    let body = br"<script id=anubis_version></script><script id=anubis_challenge>";
     let headers = [Header {
         name: "Content-Type".into(),
         value: "application/octet-stream; filename=json".into(),
