@@ -7,7 +7,7 @@
   ],
   "packageRules": [
     {
-      "description": "Wreq, BTLS and raw Quiche FFI share one native provider. Upgrades require matching native ABI and package identities; coordinate their revisions and the generated Wreq utility family.",
+      "description": "Wreq, BTLS and raw Quiche FFI share one native provider. Upgrades require matching native ABI and package identities; coordinate their revisions and the standalone Wreq utility fork.",
       "matchManagers": [
         "cargo"
       ],
