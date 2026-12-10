@@ -48,7 +48,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1.52", features = ["io-util", "macros", "net", "rt-multi-thread", "time"], optional = true }
 url = "2.5"
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "fe4bbd1431a3ad651b73eb8d15eea7bc24c19631" }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "88a08085b8998f668bbe262f26db6b8ecdb9488a" }
 wireprint-transport = { path = "crates/wireprint-transport", version = "0.1.0" }
 
 [dev-dependencies]
@@ -56,7 +56,7 @@ pretty_assertions = "1"
 
 [patch.crates-io]
 compression-codecs = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/compression-backend" }
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "fe4bbd1431a3ad651b73eb8d15eea7bc24c19631" }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "88a08085b8998f668bbe262f26db6b8ecdb9488a" }
 
 zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast.git", rev = "1ec3a5612ee28803a7756fa52bd013389507a2db" }
 [lints]
