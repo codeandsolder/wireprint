@@ -56,11 +56,11 @@ mod tests {
         );
         assert_eq!(
             AddressFamily::Ipv6.filter([addresses[1]]),
-            [] as [std::net::SocketAddr; 0]
+            [] as [SocketAddr; 0]
         );
         assert_eq!(
             AddressFamily::Ipv4.filter([addresses[0]]),
-            [] as [std::net::SocketAddr; 0]
+            [] as [SocketAddr; 0]
         );
     }
 

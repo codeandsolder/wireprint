@@ -9,10 +9,10 @@ fn header(name: &str, value: &str) -> Header {
     }
 }
 
-fn has(elements: &[PathElement], role: PathElementRole, product: &str) -> bool {
+fn has(elements: &[PathElement], role: &PathElementRole, product: &str) -> bool {
     elements
         .iter()
-        .any(|element| element.role == role && element.product == product)
+        .any(|element| &element.role == role && element.product == product)
 }
 
 #[test]
@@ -24,12 +24,12 @@ fn downstream_platform_headers_do_not_become_outer_provider_claims() {
 
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "vercel"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "azure-front-door"
     ));
     assert!(
@@ -52,7 +52,7 @@ fn barracuda_capture_keeps_azure_front_door_as_platform_only() {
 
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "azure-front-door"
     ));
     assert!(!elements.iter().any(|element| element.product == "fastly"));
@@ -85,10 +85,10 @@ fn multi_layer_datadome_varnish_fastly_response_is_preserved() {
         ),
     ]);
 
-    assert!(has(&elements, PathElementRole::BotManagement, "datadome"));
-    assert!(has(&elements, PathElementRole::Cache, "varnish"));
-    assert!(has(&elements, PathElementRole::Cache, "fastly"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "fastly"));
+    assert!(has(&elements, &PathElementRole::BotManagement, "datadome"));
+    assert!(has(&elements, &PathElementRole::Cache, "varnish"));
+    assert!(has(&elements, &PathElementRole::Cache, "fastly"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "fastly"));
 }
 
 #[test]
@@ -100,12 +100,12 @@ fn aws_api_gateway_and_application_load_balancer_are_separate_elements() {
 
     assert!(has(
         &elements,
-        PathElementRole::ApiGateway,
+        &PathElementRole::ApiGateway,
         "aws-api-gateway"
     ));
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "aws-application-load-balancer"
     ));
 }
@@ -119,10 +119,10 @@ fn f5_ltm_and_asm_cookie_markers_are_distinct() {
 
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "f5-big-ip-ltm"
     ));
-    assert!(has(&elements, PathElementRole::Waf, "f5-big-ip-asm"));
+    assert!(has(&elements, &PathElementRole::Waf, "f5-big-ip-asm"));
 }
 
 #[test]
@@ -135,20 +135,20 @@ fn cloudflare_can_contribute_four_distinct_path_roles() {
         header("set-cookie", "cf_clearance=opaque; Path=/; Secure"),
     ]);
 
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
     assert!(has(
         &elements,
-        PathElementRole::BotManagement,
+        &PathElementRole::BotManagement,
         "cloudflare-bot-management"
     ));
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "cloudflare-load-balancer"
     ));
     assert!(has(
         &elements,
-        PathElementRole::SecurityMiddleware,
+        &PathElementRole::SecurityMiddleware,
         "cloudflare-security"
     ));
 }
@@ -161,8 +161,8 @@ fn kong_and_envoy_can_coexist() {
         header("x-envoy-upstream-service-time", "4"),
     ]);
 
-    assert!(has(&elements, PathElementRole::ApiGateway, "kong"));
-    assert!(has(&elements, PathElementRole::ReverseProxy, "envoy"));
+    assert!(has(&elements, &PathElementRole::ApiGateway, "kong"));
+    assert!(has(&elements, &PathElementRole::ReverseProxy, "envoy"));
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn azure_application_gateway_affinity_cookie_is_load_balancer_evidence() {
 
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "azure-application-gateway"
     ));
 }
@@ -184,7 +184,7 @@ fn generic_aws_request_id_does_not_imply_api_gateway() {
     let elements = detect_path_elements(&[header("x-amzn-requestid", "abc")]);
     assert!(!has(
         &elements,
-        PathElementRole::ApiGateway,
+        &PathElementRole::ApiGateway,
         "aws-api-gateway"
     ));
 }
@@ -194,10 +194,10 @@ fn google_via_is_application_load_balancer_participation() {
     let elements = detect_path_elements(&[header("via", "1.1 google, 1.1 varnish")]);
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "google-cloud-application-load-balancer"
     ));
-    assert!(has(&elements, PathElementRole::Cache, "varnish"));
+    assert!(has(&elements, &PathElementRole::Cache, "varnish"));
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn netscaler_persistence_cookie_is_load_balancer_evidence() {
     )]);
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "netscaler-adc"
     ));
 }
@@ -219,7 +219,7 @@ fn squid_via_and_error_headers_identify_cache_participation() {
         header("via", "1.1 proxy.example (squid/6.10)"),
         header("x-squid-error", "ERR_ACCESS_DENIED 0"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "squid"));
+    assert!(has(&elements, &PathElementRole::Cache, "squid"));
 }
 
 #[test]
@@ -228,21 +228,21 @@ fn fortiweb_session_cookie_is_waf_evidence() {
         "set-cookie",
         "cookiesession1=K8BXT3TNYUM710UEGWC8IQBTPX9PRWHB; path=/; HttpOnly",
     )]);
-    assert!(has(&elements, PathElementRole::Waf, "fortiweb"));
+    assert!(has(&elements, &PathElementRole::Waf, "fortiweb"));
 }
 
 #[test]
 fn fastly_artisanal_bits_is_edge_but_akamai_netstorage_is_origin() {
     let fastly = detect_path_elements(&[header("server", "Artisanal bits")]);
-    assert!(has(&fastly, PathElementRole::EdgeProvider, "fastly"));
+    assert!(has(&fastly, &PathElementRole::EdgeProvider, "fastly"));
 
     let akamai = detect_path_elements(&[header("server", "AkamaiNetStorage")]);
     assert!(has(
         &akamai,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "akamai-netstorage"
     ));
-    assert!(!has(&akamai, PathElementRole::EdgeProvider, "akamai"));
+    assert!(!has(&akamai, &PathElementRole::EdgeProvider, "akamai"));
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn common_server_implementations_are_not_promoted_to_edge_providers() {
         let elements = detect_path_elements(&[header("server", server)]);
         assert!(has(
             &elements,
-            PathElementRole::ServerImplementation,
+            &PathElementRole::ServerImplementation,
             product
         ));
         assert!(
@@ -271,7 +271,7 @@ fn common_server_implementations_are_not_promoted_to_edge_providers() {
 #[test]
 fn kong_request_id_alone_is_gateway_evidence() {
     let elements = detect_path_elements(&[header("x-kong-request-id", "8d4d0e93")]);
-    assert!(has(&elements, PathElementRole::ApiGateway, "kong"));
+    assert!(has(&elements, &PathElementRole::ApiGateway, "kong"));
 }
 
 #[test]
@@ -282,12 +282,12 @@ fn platform_request_ids_do_not_become_origin_server_claims() {
     ]);
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "render"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "railway"
     ));
     assert!(
@@ -304,14 +304,14 @@ fn fly_response_markers_are_edge_participation_evidence() {
         header("via", "2 fly.io"),
         header("fly-request-id", "01JHNX6S1BW8JVCCYG28CGQBWN-chi"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "fly-io"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "fly-io"));
 }
 
 #[test]
 fn akamai_grn_shaped_cdn_trace_id_is_edge_evidence() {
     let elements =
         detect_path_elements(&[header("x-cdn-traceid", "0.c43ad417.1790784936.9ebf21b5")]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "akamai"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "akamai"));
 
     for non_akamai_value in [
         "a42ab28e1b50bf23-WAW",
@@ -321,14 +321,14 @@ fn akamai_grn_shaped_cdn_trace_id_is_edge_evidence() {
         "0.c43ad417.1790784936.9ebf21b5.extra",
     ] {
         let elements = detect_path_elements(&[header("x-cdn-traceid", non_akamai_value)]);
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "akamai"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "akamai"));
     }
 
     let unrelated_header =
         detect_path_elements(&[header("x-example-trace", "0.c43ad417.1790784936.9ebf21b5")]);
     assert!(!has(
         &unrelated_header,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "akamai"
     ));
 }
@@ -337,16 +337,16 @@ fn akamai_grn_shaped_cdn_trace_id_is_edge_evidence() {
 fn fastly_specific_cache_headers_do_not_claim_outer_edge() {
     for name in ["fastly-debug-path", "fastly-debug-ttl", "fastly-restarts"] {
         let elements = detect_path_elements(&[header(name, "1")]);
-        assert!(has(&elements, PathElementRole::Cache, "fastly"));
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "fastly"));
+        assert!(has(&elements, &PathElementRole::Cache, "fastly"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "fastly"));
     }
 }
 
 #[test]
 fn fastly_x_timer_is_cache_participation_not_outer_edge() {
     let elements = detect_path_elements(&[header("x-timer", "S1793200580.826505,VS0,VE15")]);
-    assert!(has(&elements, PathElementRole::Cache, "fastly"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "fastly"));
+    assert!(has(&elements, &PathElementRole::Cache, "fastly"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "fastly"));
 
     for non_fastly_value in [
         "738",
@@ -371,14 +371,14 @@ fn bunny_cache_metadata_can_survive_without_bunny_server_banner() {
         header("cdn-pullzone", "876725"),
         header("cdn-requestid", "6270904e7bf6eea7f431a0d81482c168"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "bunnycdn"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "bunnycdn"));
+    assert!(has(&elements, &PathElementRole::Cache, "bunnycdn"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "bunnycdn"));
 }
 
 #[test]
 fn google_frontend_banner_is_google_edge_evidence() {
     let elements = detect_path_elements(&[header("server", "Google Frontend")]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "google-gfe"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "google-gfe"));
 }
 
 #[test]
@@ -387,10 +387,10 @@ fn railway_separates_entry_edge_from_upstream_zone() {
         header("x-railway-edge", "fra1"),
         header("x-railway-upstream-zone", "railway/europe-west4-drams3a"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "railway"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "railway"));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "railway"
     ));
 }
@@ -403,7 +403,7 @@ fn gateway_products_use_product_specific_response_markers() {
         (vec![header("x-tyk-cached-response", "1")], "tyk"),
     ] {
         let elements = detect_path_elements(&headers);
-        assert!(has(&elements, PathElementRole::ApiGateway, product));
+        assert!(has(&elements, &PathElementRole::ApiGateway, product));
     }
 }
 
@@ -413,7 +413,7 @@ fn linkerd_proxy_error_is_mesh_participation() {
         "l5d-proxy-error",
         "logical service example:80: service in fail-fast",
     )]);
-    assert!(has(&elements, PathElementRole::ServiceMesh, "linkerd"));
+    assert!(has(&elements, &PathElementRole::ServiceMesh, "linkerd"));
 }
 
 #[test]
@@ -421,7 +421,7 @@ fn akamai_bm_sv_is_bot_manager_evidence() {
     let elements = detect_path_elements(&[header("set-cookie", "bm_sv=opaque; path=/; secure")]);
     assert!(has(
         &elements,
-        PathElementRole::BotManagement,
+        &PathElementRole::BotManagement,
         "akamai-bot-manager"
     ));
 }
@@ -434,17 +434,17 @@ fn s3_compatible_origin_can_be_preserved_behind_fastly_without_claiming_aws() {
     ]);
     assert!(has(
         &elements,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "s3-compatible-object-storage"
     ));
-    assert!(!has(&elements, PathElementRole::OriginService, "aws-s3"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "fastly"));
+    assert!(!has(&elements, &PathElementRole::OriginService, "aws-s3"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "fastly"));
 }
 
 #[test]
 fn amazon_s3_requires_an_aws_specific_server_marker() {
     let elements = detect_path_elements(&[header("server", "AmazonS3")]);
-    assert!(has(&elements, PathElementRole::OriginService, "aws-s3"));
+    assert!(has(&elements, &PathElementRole::OriginService, "aws-s3"));
 }
 
 #[test]
@@ -452,13 +452,17 @@ fn uploadserver_is_implementation_not_gfe_or_gcs_by_itself() {
     let elements = detect_path_elements(&[header("server", "UploadServer")]);
     assert!(has(
         &elements,
-        PathElementRole::ServerImplementation,
+        &PathElementRole::ServerImplementation,
         "google-uploadserver"
     ));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "google-gfe"));
     assert!(!has(
         &elements,
-        PathElementRole::OriginService,
+        &PathElementRole::EdgeProvider,
+        "google-gfe"
+    ));
+    assert!(!has(
+        &elements,
+        &PathElementRole::OriginService,
         "google-cloud-storage"
     ));
 }
@@ -477,7 +481,7 @@ fn storage_origins_use_service_specific_response_metadata() {
         (vec![header("x-bz-file-id", "4_zopaque")], "backblaze-b2"),
     ] {
         let elements = detect_path_elements(&headers);
-        assert!(has(&elements, PathElementRole::OriginService, product));
+        assert!(has(&elements, &PathElementRole::OriginService, product));
     }
 }
 
@@ -489,25 +493,25 @@ fn documented_platform_markers_can_coexist_with_outer_edges() {
         header("x-ah-environment", "prod"),
         header("via", "1.1 vegur, 1.1 opaque.cloudfront.net (CloudFront)"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
     assert!(has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "aws-cloudfront"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "pantheon"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "acquia-cloud-platform"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "heroku"
     ));
 }
@@ -515,17 +519,17 @@ fn documented_platform_markers_can_coexist_with_outer_edges() {
 #[test]
 fn gravitee_and_tyk_use_documented_gateway_markers() {
     let gravitee = detect_path_elements(&[header("x-gravitee-request-id", "opaque")]);
-    assert!(has(&gravitee, PathElementRole::ApiGateway, "gravitee"));
+    assert!(has(&gravitee, &PathElementRole::ApiGateway, "gravitee"));
 
     let tyk = detect_path_elements(&[header("x-generator", "tyk.io")]);
-    assert!(has(&tyk, PathElementRole::ApiGateway, "tyk"));
+    assert!(has(&tyk, &PathElementRole::ApiGateway, "tyk"));
 }
 
 #[test]
 fn aws_waf_token_cookie_is_waf_participation() {
     let elements =
         detect_path_elements(&[header("set-cookie", "aws-waf-token=opaque; Path=/; Secure")]);
-    assert!(has(&elements, PathElementRole::Waf, "aws-waf"));
+    assert!(has(&elements, &PathElementRole::Waf, "aws-waf"));
 }
 
 #[test]
@@ -537,17 +541,17 @@ fn explicit_cdn_cache_markers_stay_separate_from_edge_identity() {
         (vec![header("x-vercel-cache", "HIT")], "vercel"),
     ] {
         let elements = detect_path_elements(&headers);
-        assert!(has(&elements, PathElementRole::Cache, product));
+        assert!(has(&elements, &PathElementRole::Cache, product));
     }
 
     let cloudflare = detect_path_elements(&[header("cf-cache-status", "HIT")]);
     assert!(!has(
         &cloudflare,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "cloudflare"
     ));
     let quic = detect_path_elements(&[header("x-qc-cache", "hit")]);
-    assert!(!has(&quic, PathElementRole::EdgeProvider, "quic-cloud"));
+    assert!(!has(&quic, &PathElementRole::EdgeProvider, "quic-cloud"));
 }
 
 #[test]
@@ -557,12 +561,12 @@ fn keycdn_and_quic_cloud_use_product_specific_edge_markers() {
         header("x-cache", "HIT"),
         header("x-edge-location", "defr"),
     ]);
-    assert!(has(&keycdn, PathElementRole::EdgeProvider, "keycdn"));
-    assert!(has(&keycdn, PathElementRole::Cache, "keycdn"));
+    assert!(has(&keycdn, &PathElementRole::EdgeProvider, "keycdn"));
+    assert!(has(&keycdn, &PathElementRole::Cache, "keycdn"));
 
     let quic = detect_path_elements(&[header("x-qc-pop", "USDFW1"), header("x-qc-cache", "hit")]);
-    assert!(has(&quic, PathElementRole::EdgeProvider, "quic-cloud"));
-    assert!(has(&quic, PathElementRole::Cache, "quic-cloud"));
+    assert!(has(&quic, &PathElementRole::EdgeProvider, "quic-cloud"));
+    assert!(has(&quic, &PathElementRole::Cache, "quic-cloud"));
 }
 
 #[test]
@@ -571,7 +575,7 @@ fn google_load_balancer_generated_affinity_cookies_are_explicit() {
         let elements = detect_path_elements(&[header("set-cookie", cookie)]);
         assert!(has(
             &elements,
-            PathElementRole::LoadBalancer,
+            &PathElementRole::LoadBalancer,
             "google-cloud-application-load-balancer"
         ));
     }
@@ -586,12 +590,12 @@ fn azure_arr_affinity_is_load_balancing_family_evidence() {
         let elements = detect_path_elements(&[header("set-cookie", cookie)]);
         assert!(has(
             &elements,
-            PathElementRole::LoadBalancer,
+            &PathElementRole::LoadBalancer,
             "azure-arr-affinity"
         ));
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "azure-app-service"
         ));
     }
@@ -602,7 +606,7 @@ fn awselb_server_banner_is_alb_participation() {
     let elements = detect_path_elements(&[header("server", "awselb/2.0")]);
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "aws-application-load-balancer"
     ));
 }
@@ -616,7 +620,7 @@ fn cloudflare_rate_limit_cookies_are_security_middleware() {
         let elements = detect_path_elements(&[header("set-cookie", cookie)]);
         assert!(has(
             &elements,
-            PathElementRole::SecurityMiddleware,
+            &PathElementRole::SecurityMiddleware,
             "cloudflare-rate-limiting"
         ));
     }
@@ -627,7 +631,7 @@ fn identity_aware_proxy_markers_are_first_class_path_elements() {
     let iap = detect_path_elements(&[header("x-goog-iap-generated-response", "true")]);
     assert!(has(
         &iap,
-        PathElementRole::IdentityProxy,
+        &PathElementRole::IdentityProxy,
         "google-cloud-iap"
     ));
 
@@ -637,7 +641,7 @@ fn identity_aware_proxy_markers_are_first_class_path_elements() {
     )]);
     assert!(has(
         &access,
-        PathElementRole::IdentityProxy,
+        &PathElementRole::IdentityProxy,
         "cloudflare-access"
     ));
 }
@@ -650,7 +654,7 @@ fn waiting_rooms_are_traffic_management_not_generic_security() {
     )]);
     assert!(has(
         &cloudflare,
-        PathElementRole::TrafficManagement,
+        &PathElementRole::TrafficManagement,
         "cloudflare-waiting-room"
     ));
 
@@ -661,7 +665,7 @@ fn waiting_rooms_are_traffic_management_not_generic_security() {
         let queueit = detect_path_elements(&[header("set-cookie", cookie)]);
         assert!(has(
             &queueit,
-            PathElementRole::TrafficManagement,
+            &PathElementRole::TrafficManagement,
             "queue-it"
         ));
     }
@@ -675,12 +679,12 @@ fn alb_auth_cookie_identifies_both_alb_and_auth_middleware() {
     )]);
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "aws-application-load-balancer"
     ));
     assert!(has(
         &elements,
-        PathElementRole::SecurityMiddleware,
+        &PathElementRole::SecurityMiddleware,
         "aws-alb-authentication"
     ));
 }
@@ -694,13 +698,13 @@ fn minio_marker_distinguishes_minio_from_generic_s3_compatibility() {
         ),
         header("x-amz-bucket-region", "us-east-1"),
     ]);
-    assert!(has(&elements, PathElementRole::OriginService, "minio"));
+    assert!(has(&elements, &PathElementRole::OriginService, "minio"));
     assert!(has(
         &elements,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "s3-compatible-object-storage"
     ));
-    assert!(!has(&elements, PathElementRole::OriginService, "aws-s3"));
+    assert!(!has(&elements, &PathElementRole::OriginService, "aws-s3"));
 }
 
 #[test]
@@ -710,12 +714,12 @@ fn cdn77_separates_edge_and_cache_participation() {
         header("x-77-cache", "HIT"),
         header("x-77-age", "10"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cdn77"));
-    assert!(has(&elements, PathElementRole::Cache, "cdn77"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cdn77"));
+    assert!(has(&elements, &PathElementRole::Cache, "cdn77"));
 
     let cache_only = detect_path_elements(&[header("x-77-cache", "MISS")]);
-    assert!(has(&cache_only, PathElementRole::Cache, "cdn77"));
-    assert!(!has(&cache_only, PathElementRole::EdgeProvider, "cdn77"));
+    assert!(has(&cache_only, &PathElementRole::Cache, "cdn77"));
+    assert!(!has(&cache_only, &PathElementRole::EdgeProvider, "cdn77"));
 }
 
 #[test]
@@ -726,7 +730,7 @@ fn oracle_lb_default_cookie_is_load_balancer_evidence() {
     )]);
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "oracle-cloud-load-balancer"
     ));
 }
@@ -761,7 +765,7 @@ fn identity_proxy_defaults_are_product_specific_positive_markers() {
         ),
     ] {
         let elements = detect_path_elements(&headers);
-        assert!(has(&elements, PathElementRole::IdentityProxy, product));
+        assert!(has(&elements, &PathElementRole::IdentityProxy, product));
     }
 }
 
@@ -774,16 +778,16 @@ fn tencent_edgeone_separates_edge_and_cache_participation() {
     ]);
     assert!(has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "tencent-edgeone"
     ));
-    assert!(has(&elements, PathElementRole::Cache, "tencent-edgeone"));
+    assert!(has(&elements, &PathElementRole::Cache, "tencent-edgeone"));
 
     let cache_only = detect_path_elements(&[header("eo-cache-status", "MISS")]);
-    assert!(has(&cache_only, PathElementRole::Cache, "tencent-edgeone"));
+    assert!(has(&cache_only, &PathElementRole::Cache, "tencent-edgeone"));
     assert!(!has(
         &cache_only,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "tencent-edgeone"
     ));
 }
@@ -796,12 +800,12 @@ fn alibaba_edge_family_does_not_overclaim_cdn_from_eagleid() {
     ]);
     assert!(has(
         &edge_only,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "alibaba-cloud-edge"
     ));
     assert!(!has(
         &edge_only,
-        PathElementRole::Cache,
+        &PathElementRole::Cache,
         "alibaba-cloud-cdn"
     ));
 
@@ -814,10 +818,10 @@ fn alibaba_edge_family_does_not_overclaim_cdn_from_eagleid() {
     ]);
     assert!(has(
         &cdn,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "alibaba-cloud-edge"
     ));
-    assert!(has(&cdn, PathElementRole::Cache, "alibaba-cloud-cdn"));
+    assert!(has(&cdn, &PathElementRole::Cache, "alibaba-cloud-cdn"));
 
     let generic_x_cache = detect_path_elements(&[header("x-cache", "HIT")]);
     assert!(
@@ -931,16 +935,20 @@ fn hostinger_request_and_cache_headers_are_separate_roles() {
         detect_path_elements(&[header("x-hcdn-request-id", "7f3a1c-example-us-phx-edge2")]);
     assert!(has(
         &request_only,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "hostinger-cdn"
     ));
-    assert!(!has(&request_only, PathElementRole::Cache, "hostinger-cdn"));
+    assert!(!has(
+        &request_only,
+        &PathElementRole::Cache,
+        "hostinger-cdn"
+    ));
 
     let cache_only = detect_path_elements(&[header("x-hcdn-cache-status", "HIT")]);
-    assert!(has(&cache_only, PathElementRole::Cache, "hostinger-cdn"));
+    assert!(has(&cache_only, &PathElementRole::Cache, "hostinger-cdn"));
     assert!(!has(
         &cache_only,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "hostinger-cdn"
     ));
 }
@@ -950,10 +958,10 @@ fn current_heroku_router_via_is_platform_evidence() {
     let elements = detect_path_elements(&[header("via", "2.0 heroku-router")]);
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "heroku"
     ));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "heroku"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "heroku"));
 }
 
 #[test]
@@ -961,12 +969,12 @@ fn alibaba_oss_server_banner_is_origin_evidence() {
     let elements = detect_path_elements(&[header("server", "AliyunOSS")]);
     assert!(has(
         &elements,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "alibaba-oss"
     ));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "alibaba-cloud-edge"
     ));
 }
@@ -979,17 +987,17 @@ fn path_v7_composition_keeps_independent_roles() {
     ]);
     assert!(has(
         &alibaba_behind_akamai,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "alibaba-oss"
     ));
     assert!(has(
         &alibaba_behind_akamai,
-        PathElementRole::Cache,
+        &PathElementRole::Cache,
         "akamai"
     ));
     assert!(!has(
         &alibaba_behind_akamai,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "akamai"
     ));
 
@@ -1000,17 +1008,17 @@ fn path_v7_composition_keeps_independent_roles() {
     ]);
     assert!(has(
         &hostinger_and_litespeed,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "hostinger-cdn"
     ));
     assert!(has(
         &hostinger_and_litespeed,
-        PathElementRole::Cache,
+        &PathElementRole::Cache,
         "hostinger-cdn"
     ));
     assert!(has(
         &hostinger_and_litespeed,
-        PathElementRole::Cache,
+        &PathElementRole::Cache,
         "litespeed"
     ));
 
@@ -1021,14 +1029,14 @@ fn path_v7_composition_keeps_independent_roles() {
     ]);
     assert!(has(
         &ioriver_on_fastly,
-        PathElementRole::TrafficManagement,
+        &PathElementRole::TrafficManagement,
         "ioriver"
     ));
-    assert!(has(&ioriver_on_fastly, PathElementRole::Cache, "fastly"));
-    assert!(has(&ioriver_on_fastly, PathElementRole::Cache, "varnish"));
+    assert!(has(&ioriver_on_fastly, &PathElementRole::Cache, "fastly"));
+    assert!(has(&ioriver_on_fastly, &PathElementRole::Cache, "varnish"));
     assert!(!has(
         &ioriver_on_fastly,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "ioriver"
     ));
 }
@@ -1044,13 +1052,13 @@ fn azure_front_door_platform_can_coexist_with_akamai_edge() {
     ]);
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "azure-front-door"
     ));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "akamai"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "akamai"));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "azure-front-door"
     ));
 }
@@ -1065,19 +1073,19 @@ fn heroku_vercel_cloudflare_stack_is_not_collapsed() {
         header("x-vercel-id", "iad1::example"),
         header("x-vercel-cache", "HIT"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(has(&elements, PathElementRole::Cache, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::Cache, "cloudflare"));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "heroku"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "vercel"
     ));
-    assert!(has(&elements, PathElementRole::Cache, "vercel"));
+    assert!(has(&elements, &PathElementRole::Cache, "vercel"));
 }
 
 #[test]
@@ -1091,8 +1099,8 @@ fn aws_s3_extended_request_id_pair_survives_outer_proxies() {
         header("server", "cloudflare"),
         header("cf-ray", "abc-WAW"),
     ]);
-    assert!(has(&elements, PathElementRole::OriginService, "aws-s3"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::OriginService, "aws-s3"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
 }
 
 #[test]
@@ -1120,7 +1128,7 @@ fn s3_compatible_extended_request_id_shapes_do_not_claim_aws() {
             header("x-amz-request-id", request_id),
         ]);
         assert!(
-            !has(&elements, PathElementRole::OriginService, "aws-s3"),
+            !has(&elements, &PathElementRole::OriginService, "aws-s3"),
             "compatible request-id shape {request_id:?} must not claim AWS"
         );
     }
@@ -1134,13 +1142,13 @@ fn kinsta_platform_and_site_cache_are_distinct_from_cloudflare_edge_cache() {
     ]);
     assert!(has(
         &platform_only,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "kinsta"
     ));
-    assert!(!has(&platform_only, PathElementRole::Cache, "kinsta"));
+    assert!(!has(&platform_only, &PathElementRole::Cache, "kinsta"));
     assert!(!has(
         &platform_only,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "kinsta"
     ));
     let full_stack = detect_path_elements(&[
@@ -1153,16 +1161,16 @@ fn kinsta_platform_and_site_cache_are_distinct_from_cloudflare_edge_cache() {
     ]);
     assert!(has(
         &full_stack,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "kinsta"
     ));
-    assert!(has(&full_stack, PathElementRole::Cache, "kinsta"));
+    assert!(has(&full_stack, &PathElementRole::Cache, "kinsta"));
     assert!(has(
         &full_stack,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "cloudflare"
     ));
-    assert!(has(&full_stack, PathElementRole::Cache, "cloudflare"));
+    assert!(has(&full_stack, &PathElementRole::Cache, "cloudflare"));
 }
 
 #[test]
@@ -1170,10 +1178,10 @@ fn kinsta_site_cache_header_is_also_platform_provenance() {
     let elements = detect_path_elements(&[header("x-kinsta-cache", "HIT")]);
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "kinsta"
     ));
-    assert!(has(&elements, PathElementRole::Cache, "kinsta"));
+    assert!(has(&elements, &PathElementRole::Cache, "kinsta"));
 }
 
 #[test]
@@ -1186,8 +1194,8 @@ fn undocumented_ki_edge_header_alone_is_not_kinsta_provenance() {
 fn wix_request_id_is_platform_provenance_not_outer_edge() {
     let elements =
         detect_path_elements(&[header("x-wix-request-id", "1790856103.75865081988264117")]);
-    assert!(has(&elements, PathElementRole::ApplicationPlatform, "wix"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "wix"));
+    assert!(has(&elements, &PathElementRole::ApplicationPlatform, "wix"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "wix"));
 }
 
 #[test]
@@ -1198,14 +1206,14 @@ fn wix_platform_survives_independent_google_and_cloudflare_layers() {
         header("server", "cloudflare"),
         header("cf-cache-status", "DYNAMIC"),
     ]);
-    assert!(has(&elements, PathElementRole::ApplicationPlatform, "wix"));
+    assert!(has(&elements, &PathElementRole::ApplicationPlatform, "wix"));
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "google-cloud-application-load-balancer"
     ));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(has(&elements, PathElementRole::Cache, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::Cache, "cloudflare"));
 }
 
 #[test]
@@ -1291,9 +1299,9 @@ fn ovh_iplb_pair_is_preserved_load_balancer_evidence_not_outer_edge() {
         header("x-iplb-instance", "62624"),
     ];
     let elements = detect_path_elements(&headers);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(has(&elements, PathElementRole::LoadBalancer, "ovh-iplb"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "ovh-iplb"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::LoadBalancer, "ovh-iplb"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "ovh-iplb"));
     let ovh = elements
         .iter()
         .find(|element| element.product == "ovh-iplb")
@@ -1308,7 +1316,7 @@ fn ovh_iplb_pair_is_preserved_load_balancer_evidence_not_outer_edge() {
     ] {
         assert!(!has(
             &detect_path_elements(&incomplete),
-            PathElementRole::LoadBalancer,
+            &PathElementRole::LoadBalancer,
             "ovh-iplb"
         ));
     }
@@ -1325,16 +1333,20 @@ fn tencent_cos_request_id_survives_outer_edge_and_api_gateway() {
         ),
         header("x-cos-hash-crc64ecma", "663148330243063913"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(has(&elements, PathElementRole::ApiGateway, "apache-apisix"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
     assert!(has(
         &elements,
-        PathElementRole::OriginService,
+        &PathElementRole::ApiGateway,
+        "apache-apisix"
+    ));
+    assert!(has(
+        &elements,
+        &PathElementRole::OriginService,
         "tencent-cos"
     ));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "tencent-cos"
     ));
 
@@ -1347,7 +1359,7 @@ fn tencent_cos_request_id_survives_outer_edge_and_api_gateway() {
     ] {
         assert!(has(
             &detect_path_elements(&headers),
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "tencent-cos"
         ));
     }
@@ -1359,7 +1371,7 @@ fn tencent_cos_request_id_survives_outer_edge_and_api_gateway() {
     ] {
         assert!(!has(
             &detect_path_elements(&headers),
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "tencent-cos"
         ));
     }
@@ -1376,10 +1388,10 @@ fn arc_xp_support_ids_are_platform_evidence_not_cdn_identity() {
         ),
         header("X-Arc-TTL", "31536000"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "arc-xp"
     ));
     assert_eq!(
@@ -1389,7 +1401,7 @@ fn arc_xp_support_ids_are_platform_evidence_not_cdn_identity() {
             .count(),
         1
     );
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "arc-xp"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "arc-xp"));
 
     assert!(has(
         &detect_path_elements(&[header(
@@ -1407,7 +1419,7 @@ fn arc_xp_support_ids_are_platform_evidence_not_cdn_identity() {
     ] {
         assert!(!has(
             &detect_path_elements(&headers),
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "arc-xp"
         ));
     }
@@ -1419,11 +1431,11 @@ fn bytedance_cache_trace_tag_coexists_with_akamai_without_outer_vote() {
         header("X-Akamai-Request-Id", "931952a"),
         header("x-tt-trace-tag", "id=16;cdn-cache=hit;type=static"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "akamai"));
-    assert!(has(&elements, PathElementRole::Cache, "bytedance-cdn"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "akamai"));
+    assert!(has(&elements, &PathElementRole::Cache, "bytedance-cdn"));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "bytedance-cdn"
     ));
     let cdn = elements
@@ -1438,7 +1450,7 @@ fn bytedance_cache_trace_tag_coexists_with_akamai_without_outer_vote() {
         "cdn-cache=hit",
     ] {
         let elements = detect_path_elements(&[header("X-Tt-Trace-Tag", value)]);
-        assert!(has(&elements, PathElementRole::Cache, "bytedance-cdn"));
+        assert!(has(&elements, &PathElementRole::Cache, "bytedance-cdn"));
     }
 }
 
@@ -1446,10 +1458,10 @@ fn bytedance_cache_trace_tag_coexists_with_akamai_without_outer_vote() {
 fn bytedance_cache_status_is_independent_of_trace_tag_and_preserves_composition() {
     for value in ["TCP_HIT", "TCP_MISS", "TCP_MISS,TCP_HIT", "NEW_CDN_STATE"] {
         let elements = detect_path_elements(&[header("X-Bdcdn-Cache-Status", value)]);
-        assert!(has(&elements, PathElementRole::Cache, "bytedance-cdn"));
+        assert!(has(&elements, &PathElementRole::Cache, "bytedance-cdn"));
         assert!(!has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "bytedance-cdn"
         ));
     }
@@ -1460,7 +1472,7 @@ fn bytedance_cache_status_is_independent_of_trace_tag_and_preserves_composition(
         header("x-response-cache", "edge_hit"),
         header("x-tt-trace-tag", "id=5"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "bytedance-cdn"));
+    assert!(has(&elements, &PathElementRole::Cache, "bytedance-cdn"));
     assert_eq!(
         elements
             .iter()
@@ -1485,7 +1497,7 @@ fn unrelated_or_incomplete_bytedance_fields_do_not_imply_cache_participation() {
     ] {
         assert!(!has(
             &detect_path_elements(&headers),
-            PathElementRole::Cache,
+            &PathElementRole::Cache,
             "bytedance-cdn"
         ));
     }
@@ -1501,10 +1513,10 @@ fn volc_dcdn_banner_and_server_timing_identify_cache_without_trace_tag_cache_fie
         ),
         header("X-Tt-Trace-Tag", "id=31"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "bytedance-cdn"));
+    assert!(has(&elements, &PathElementRole::Cache, "bytedance-cdn"));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "bytedance-cdn"
     ));
     let cache = elements
@@ -1525,7 +1537,7 @@ fn volc_dcdn_banner_and_server_timing_identify_cache_without_trace_tag_cache_fie
     ]);
     assert!(has(
         &quoted_description,
-        PathElementRole::Cache,
+        &PathElementRole::Cache,
         "bytedance-cdn"
     ));
 
@@ -1547,7 +1559,7 @@ fn volc_dcdn_banner_and_server_timing_identify_cache_without_trace_tag_cache_fie
     ] {
         assert!(!has(
             &detect_path_elements(&headers),
-            PathElementRole::Cache,
+            &PathElementRole::Cache,
             "bytedance-cdn"
         ));
     }
@@ -1577,15 +1589,15 @@ fn future_publishing_internal_headers_preserve_fastly_varnish_and_cache_layers()
     }
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "future-publishing"
     ));
     assert!(!has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "future-publishing"
     ));
-    assert!(!has(&elements, PathElementRole::ReverseProxy, "haproxy"));
+    assert!(!has(&elements, &PathElementRole::ReverseProxy, "haproxy"));
     let platform = elements
         .iter()
         .find(|item| {
@@ -1608,18 +1620,22 @@ fn future_publishing_asset_platform_keeps_cloudfront_as_independent_edge() {
     ]);
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "future-publishing"
     ));
     assert!(has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "aws-cloudfront"
     ));
-    assert!(!has(&elements, PathElementRole::Cache, "future-publishing"));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::Cache,
+        "future-publishing"
+    ));
+    assert!(!has(
+        &elements,
+        &PathElementRole::EdgeProvider,
         "future-publishing"
     ));
 }
@@ -1628,15 +1644,15 @@ fn future_publishing_asset_platform_keeps_cloudfront_as_independent_edge() {
 fn future_publishing_cache_status_participation_is_not_a_platform_or_edge_vote() {
     for status in ["HIT", "MISS", "HIT HIT", "MISS HIT", "HIT MISS", "EXPIRED"] {
         let elements = detect_path_elements(&[header("X-Ftr-Cache-Status", status)]);
-        assert!(has(&elements, PathElementRole::Cache, "future-publishing"));
+        assert!(has(&elements, &PathElementRole::Cache, "future-publishing"));
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "future-publishing"
         ));
         assert!(!has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "future-publishing"
         ));
     }
@@ -1674,10 +1690,14 @@ fn future_publishing_backend_only_or_incomplete_headers_are_not_platform_evidenc
         let elements = detect_path_elements(&headers);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "future-publishing"
         ));
-        assert!(!has(&elements, PathElementRole::Cache, "future-publishing"));
+        assert!(!has(
+            &elements,
+            &PathElementRole::Cache,
+            "future-publishing"
+        ));
     }
 }
 
@@ -1697,7 +1717,7 @@ fn catalog_server_products_are_implementation_only() {
     ] {
         let elements = detect_path_elements(&[header("sErVeR", server)]);
         assert!(
-            has(&elements, PathElementRole::ServerImplementation, product),
+            has(&elements, &PathElementRole::ServerImplementation, product),
             "missing {product} from {server}: {elements:?}"
         );
         assert!(
@@ -1723,16 +1743,16 @@ fn catalog_server_product_parser_handles_multiple_headers_and_comments() {
     for product in ["gunicorn", "jetty", "uvicorn", "lighttpd"] {
         assert!(has(
             &elements,
-            PathElementRole::ServerImplementation,
+            &PathElementRole::ServerImplementation,
             product
         ));
     }
     assert!(!has(
         &elements,
-        PathElementRole::ServerImplementation,
+        &PathElementRole::ServerImplementation,
         "kestrel"
     ));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
 }
 
 #[test]
@@ -1781,16 +1801,16 @@ fn normalized_multiline_set_cookie_preserves_each_cookie_without_splitting_expir
     ]);
     assert!(has(
         &elements,
-        PathElementRole::BotManagement,
+        &PathElementRole::BotManagement,
         "cloudflare-bot-management"
     ));
-    assert!(has(&elements, PathElementRole::BotManagement, "datadome"));
+    assert!(has(&elements, &PathElementRole::BotManagement, "datadome"));
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "aws-application-load-balancer"
     ));
-    assert!(!has(&elements, PathElementRole::Waf, "fortiweb"));
+    assert!(!has(&elements, &PathElementRole::Waf, "fortiweb"));
 }
 
 #[test]
@@ -1804,10 +1824,10 @@ fn normalized_cookie_parser_ignores_cookie_name_lookalikes_in_values() {
     ]);
     assert!(!has(
         &elements,
-        PathElementRole::BotManagement,
+        &PathElementRole::BotManagement,
         "cloudflare-bot-management"
     ));
-    assert!(!has(&elements, PathElementRole::BotManagement, "datadome"));
+    assert!(!has(&elements, &PathElementRole::BotManagement, "datadome"));
 }
 
 #[test]
@@ -1828,7 +1848,7 @@ fn ddos_guard_proxy_and_cookie_family_are_security_participation_not_edge() {
     assert!(!elements.iter().any(|element| {
         element.product == "ddos-guard" && element.role == PathElementRole::EdgeProvider
     }));
-    assert!(!has(&elements, PathElementRole::Waf, "ddos-guard"));
+    assert!(!has(&elements, &PathElementRole::Waf, "ddos-guard"));
 }
 
 #[test]
@@ -1837,7 +1857,7 @@ fn ddos_guard_recognizes_banner_and_cookie_independently_with_explicit_grammar()
         let elements = detect_path_elements(&[header("Server", server)]);
         assert!(has(
             &elements,
-            PathElementRole::SecurityMiddleware,
+            &PathElementRole::SecurityMiddleware,
             "ddos-guard"
         ));
     }
@@ -1854,10 +1874,18 @@ fn ddos_guard_recognizes_banner_and_cookie_independently_with_explicit_grammar()
         let elements =
             detect_path_elements(&[header("Set-Cookie", &format!("{cookie}=opaque; Path=/"))]);
         assert!(
-            has(&elements, PathElementRole::SecurityMiddleware, "ddos-guard"),
+            has(
+                &elements,
+                &PathElementRole::SecurityMiddleware,
+                "ddos-guard"
+            ),
             "not detected: {cookie}"
         );
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "ddos-guard"));
+        assert!(!has(
+            &elements,
+            &PathElementRole::EdgeProvider,
+            "ddos-guard"
+        ));
     }
 }
 
@@ -1875,7 +1903,11 @@ fn ddos_guard_lookalikes_do_not_assert_protection() {
     ] {
         let elements = detect_path_elements(&[header(name, value)]);
         assert!(
-            !has(&elements, PathElementRole::SecurityMiddleware, "ddos-guard"),
+            !has(
+                &elements,
+                &PathElementRole::SecurityMiddleware,
+                "ddos-guard"
+            ),
             "false-positive {name}: {value}"
         );
     }
@@ -1893,13 +1925,13 @@ fn flywheel_platform_is_distinct_from_outer_cloudflare_and_fastly() {
     ]);
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "flywheel"
     ));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(has(&elements, PathElementRole::Cache, "varnish"));
-    assert!(has(&elements, PathElementRole::Cache, "fastly"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "flywheel"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::Cache, "varnish"));
+    assert!(has(&elements, &PathElementRole::Cache, "fastly"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "flywheel"));
 }
 
 #[test]
@@ -1927,7 +1959,7 @@ fn flywheel_requires_both_product_specific_and_serving_headers() {
     ] {
         let elements = detect_path_elements(&headers);
         assert!(
-            !has(&elements, PathElementRole::ApplicationPlatform, "flywheel"),
+            !has(&elements, &PathElementRole::ApplicationPlatform, "flywheel"),
             "unverified platform: {headers:?}"
         );
     }
@@ -1936,7 +1968,7 @@ fn flywheel_requires_both_product_specific_and_serving_headers() {
             detect_path_elements(&[header("X-FW-Server", product), header("X-FW-Serve", "TRUE")]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "flywheel"
         ));
     }
@@ -1947,10 +1979,10 @@ fn huawei_cloud_waf_documented_response_cookies_are_independent() {
     for cookie in ["HWWAFSESID", "HWWAFSESTIME"] {
         let elements =
             detect_path_elements(&[header("Set-Cookie", &format!("{cookie}=opaque; Path=/"))]);
-        assert!(has(&elements, PathElementRole::Waf, "huawei-cloud-waf"));
+        assert!(has(&elements, &PathElementRole::Waf, "huawei-cloud-waf"));
         assert!(!has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "huawei-cloud-waf"
         ));
     }
@@ -1970,7 +2002,7 @@ fn huawei_cloud_waf_documented_response_cookies_are_independent() {
     assert_eq!(waf.evidence, ["cookie:HWWAFSESID", "cookie:HWWAFSESTIME"]);
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "huawei-cloud-waf"
     ));
 }
@@ -1985,7 +2017,7 @@ fn huawei_waf_cookie_values_and_request_cookies_are_not_response_evidence() {
         ("Cookie", "HWWAFSESID=opaque; HWWAFSESTIME=opaque"),
     ] {
         let elements = detect_path_elements(&[header(name, value)]);
-        assert!(!has(&elements, PathElementRole::Waf, "huawei-cloud-waf"));
+        assert!(!has(&elements, &PathElementRole::Waf, "huawei-cloud-waf"));
     }
 }
 
@@ -1997,9 +2029,9 @@ fn gcore_requires_two_shaped_cdn_node_headers() {
         header("X-ID-FE", "wa2-hw-edge-gc9"),
         header("Cache", "HIT"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "gcore"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "gcore"));
-    assert!(!has(&elements, PathElementRole::Waf, "gcore"));
+    assert!(has(&elements, &PathElementRole::Cache, "gcore"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "gcore"));
+    assert!(!has(&elements, &PathElementRole::Waf, "gcore"));
 }
 
 #[test]
@@ -2011,9 +2043,9 @@ fn gcore_participation_survives_cloudflare_without_claiming_outer_edge() {
         header("X-ID-FE", "wa2-hw-edge-gc9"),
         header("X-ID-SHIELD", "am3-hw-edge-gc38"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "gcore"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "gcore"));
+    assert!(has(&elements, &PathElementRole::Cache, "gcore"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "gcore"));
 }
 
 #[test]
@@ -2040,7 +2072,7 @@ fn gcore_generic_request_ids_and_incomplete_nodes_are_not_cdn_evidence() {
     ] {
         let elements = detect_path_elements(&headers);
         assert!(
-            !has(&elements, PathElementRole::Cache, "gcore"),
+            !has(&elements, &PathElementRole::Cache, "gcore"),
             "generic or incomplete Gcore marker: {headers:?}"
         );
     }
@@ -2058,8 +2090,8 @@ fn cachefly_layer_headers_identify_cache_participation() {
             header("X-CF2", stage),
             header("Server", "CFS 1124"),
         ]);
-        assert!(has(&elements, PathElementRole::Cache, "cachefly"));
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "cachefly"));
+        assert!(has(&elements, &PathElementRole::Cache, "cachefly"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "cachefly"));
     }
 }
 
@@ -2073,14 +2105,14 @@ fn cachefly_can_be_downstream_of_cloudflare_or_cloudfront() {
         header("X-CF3", "M"),
         header("X-Amz-Cf-Id", "opaque-request-id"),
     ]);
-    assert!(has(&elements, PathElementRole::Cache, "cachefly"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(has(&elements, &PathElementRole::Cache, "cachefly"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
     assert!(has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "aws-cloudfront"
     ));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "cachefly"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "cachefly"));
 }
 
 #[test]
@@ -2111,7 +2143,7 @@ fn cachefly_lone_or_unshaped_cache_headers_do_not_claim_product() {
     ] {
         let elements = detect_path_elements(&headers);
         assert!(
-            !has(&elements, PathElementRole::Cache, "cachefly"),
+            !has(&elements, &PathElementRole::Cache, "cachefly"),
             "generic/unshaped cache marker: {headers:?}"
         );
     }
@@ -2124,12 +2156,12 @@ fn variti_protection_header_is_middleware_not_assumed_waf_or_bot_enforcement() {
             detect_path_elements(&[header("Server", "nginx"), header("X-VARITI-CCR", value)]);
         assert!(has(
             &elements,
-            PathElementRole::SecurityMiddleware,
+            &PathElementRole::SecurityMiddleware,
             "variti"
         ));
-        assert!(!has(&elements, PathElementRole::Waf, "variti"));
-        assert!(!has(&elements, PathElementRole::BotManagement, "variti"));
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "variti"));
+        assert!(!has(&elements, &PathElementRole::Waf, "variti"));
+        assert!(!has(&elements, &PathElementRole::BotManagement, "variti"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "variti"));
     }
 }
 
@@ -2148,7 +2180,7 @@ fn variti_header_needs_vendor_specific_numeric_pair() {
     ] {
         let elements = detect_path_elements(&[header("X-VARITI-CCR", value)]);
         assert!(
-            !has(&elements, PathElementRole::SecurityMiddleware, "variti"),
+            !has(&elements, &PathElementRole::SecurityMiddleware, "variti"),
             "malformed value: {value:?}"
         );
     }
@@ -2163,9 +2195,9 @@ fn variti_header_needs_vendor_specific_numeric_pair() {
 fn arvancloud_server_product_identifies_cdn_participation() {
     let elements =
         detect_path_elements(&[header("Server", "ArvanCloud"), header("X-Cache", "HIT")]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "arvancloud"));
-    assert!(!has(&elements, PathElementRole::Waf, "arvancloud"));
-    assert!(!has(&elements, PathElementRole::Cache, "arvancloud"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "arvancloud"));
+    assert!(!has(&elements, &PathElementRole::Waf, "arvancloud"));
+    assert!(!has(&elements, &PathElementRole::Cache, "arvancloud"));
     for banner in ["ARVANCLOUD", "ArvanCloud/1.0", "nginx/1.25 ArvanCloud"] {
         assert!(has(
             &detect_path_elements(&[header("Server", banner)]),
@@ -2206,10 +2238,10 @@ fn azion_requires_both_ordinary_diagnostic_headers_and_is_not_waf_evidence() {
         header("Server", "cloudflare"),
         header("cf-ray", "abcd0000-WAW"),
     ]);
-    assert!(has(&elements, PathElementRole::EdgeProvider, "azion"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(!has(&elements, PathElementRole::Waf, "azion"));
-    assert!(!has(&elements, PathElementRole::Cache, "azion"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "azion"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(!has(&elements, &PathElementRole::Waf, "azion"));
+    assert!(!has(&elements, &PathElementRole::Cache, "azion"));
     let marker = elements.iter().find(|p| p.product == "azion").unwrap();
     assert_eq!(
         marker.evidence,
@@ -2237,7 +2269,7 @@ fn azion_partial_debug_or_empty_headers_are_not_evidence() {
         assert!(
             !has(
                 &detect_path_elements(&headers),
-                PathElementRole::EdgeProvider,
+                &PathElementRole::EdgeProvider,
                 "azion"
             ),
             "Azion false-positive from {headers:?}"
@@ -2263,10 +2295,10 @@ fn qrator_tracking_cookie_identifies_bot_management_without_edge_claim() {
         header("Set-Cookie", "qrator_jsid=opaque; Path=/; Secure"),
         header("Cf-Ray", "abcdef12-PRG"),
     ]);
-    assert!(has(&elements, PathElementRole::BotManagement, "qrator"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "qrator"));
-    assert!(!has(&elements, PathElementRole::Waf, "qrator"));
+    assert!(has(&elements, &PathElementRole::BotManagement, "qrator"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "qrator"));
+    assert!(!has(&elements, &PathElementRole::Waf, "qrator"));
     assert_eq!(
         elements
             .iter()
@@ -2293,7 +2325,7 @@ fn qrator_origin_bound_headers_request_cookies_and_lookalikes_are_excluded() {
         assert!(
             !has(
                 &detect_path_elements(&headers),
-                PathElementRole::BotManagement,
+                &PathElementRole::BotManagement,
                 "qrator"
             ),
             "Qrator false-positive from {headers:?}"
@@ -2307,7 +2339,7 @@ fn anubis_auth_and_verification_response_cookies_are_independent() {
         "Set-Cookie",
         "techaro.lol-anubis-auth=; Path=/; Max-Age=0; SameSite=Lax\r\ntecharo.lol-anubis-cookie-verification=opaque; Path=/",
     )]);
-    assert!(has(&elements, PathElementRole::BotManagement, "anubis"));
+    assert!(has(&elements, &PathElementRole::BotManagement, "anubis"));
     assert_eq!(
         elements
             .iter()
@@ -2329,7 +2361,7 @@ fn anubis_auth_and_verification_response_cookies_are_independent() {
             "Set-Cookie",
             &format!("{cookie}=opaque; Path=/; Secure"),
         )]);
-        assert!(has(&elements, PathElementRole::BotManagement, "anubis"));
+        assert!(has(&elements, &PathElementRole::BotManagement, "anubis"));
     }
 }
 
@@ -2341,7 +2373,7 @@ fn anubis_body_challenge_detected_without_cookie_or_new_network_request() {
     </head><body><h1>Making sure you're not a bot</h1></body></html>"#;
     let elements =
         detect_path_elements_with_body(&[header("Content-Type", "text/html; charset=utf-8")], body);
-    assert!(has(&elements, PathElementRole::BotManagement, "anubis"));
+    assert!(has(&elements, &PathElementRole::BotManagement, "anubis"));
     assert_eq!(
         elements
             .iter()
@@ -2363,9 +2395,9 @@ fn anubis_cookie_and_body_evidence_are_merged_without_new_edge_role() {
         ],
         body,
     );
-    assert!(has(&elements, PathElementRole::BotManagement, "anubis"));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "anubis"));
+    assert!(has(&elements, &PathElementRole::BotManagement, "anubis"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "anubis"));
     assert_eq!(
         elements
             .iter()
@@ -2391,7 +2423,7 @@ fn anubis_stray_body_strings_do_not_identify_challenge() {
     ] {
         let elements = detect_path_elements_with_body(&[], body.as_bytes());
         assert!(
-            !has(&elements, PathElementRole::BotManagement, "anubis"),
+            !has(&elements, &PathElementRole::BotManagement, "anubis"),
             "false-positive Anubis body: {body}"
         );
     }
@@ -2402,7 +2434,7 @@ fn anubis_stray_body_strings_do_not_identify_challenge() {
     ] {
         assert!(!has(
             &detect_path_elements(&headers),
-            PathElementRole::BotManagement,
+            &PathElementRole::BotManagement,
             "anubis"
         ));
     }
@@ -2421,7 +2453,7 @@ fn anubis_body_scan_is_bounded_and_pure_header_scanner_ignores_body() {
     ));
     assert!(!has(
         &detect_path_elements(&[]),
-        PathElementRole::BotManagement,
+        &PathElementRole::BotManagement,
         "anubis"
     ));
 }
