@@ -7,10 +7,10 @@ fn detect_routing_elements(cname_targets: &[String]) -> Vec<PathElement> {
     detect_routing_with_source("customer.example.invalid", cname_targets)
 }
 
-fn has(elements: &[PathElement], role: PathElementRole, product: &str) -> bool {
+fn has(elements: &[PathElement], role: &PathElementRole, product: &str) -> bool {
     elements
         .iter()
-        .any(|element| element.role == role && element.product == product)
+        .any(|element| &element.role == role && element.product == product)
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn established_provider_managed_aliases_emit_edge_provider_claims() {
         ("site.v1.radwarecloud.net", "radware-cloud"),
     ] {
         let elements = detect_routing_elements(&[cname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, provider));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, provider));
     }
 }
 
@@ -35,12 +35,12 @@ fn azure_front_door_managed_name_emits_edge_and_platform_claims() {
     let elements = detect_routing_elements(&["site.azurefd.net".into()]);
     assert!(has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "azure-front-door"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "azure-front-door"
     ));
 }
@@ -56,7 +56,7 @@ fn akamai_documented_edge_hostname_families_emit_provider_claims() {
         "media-example-a.akamaihd.net",
     ] {
         let elements = detect_routing_elements(&[cname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, "akamai"));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, "akamai"));
     }
 }
 
@@ -65,16 +65,16 @@ fn akamai_netstorage_http_hostname_overrides_broad_akamai_edge_suffix() {
     let elements = detect_routing_elements(&["baseball-nsu.akamaihd.net".into()]);
     assert!(has(
         &elements,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "akamai-netstorage"
     ));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "akamai"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "akamai"));
 
     let edge = detect_routing_elements(&["media-example-a.akamaihd.net".into()]);
-    assert!(has(&edge, PathElementRole::EdgeProvider, "akamai"));
+    assert!(has(&edge, &PathElementRole::EdgeProvider, "akamai"));
     assert!(!has(
         &edge,
-        PathElementRole::OriginService,
+        &PathElementRole::OriginService,
         "akamai-netstorage"
     ));
 }
@@ -94,7 +94,7 @@ fn managed_object_storage_hostnames_emit_origin_provenance() {
         ),
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(has(&elements, PathElementRole::OriginService, product));
+        assert!(has(&elements, &PathElementRole::OriginService, product));
         assert!(
             !elements
                 .iter()
@@ -111,15 +111,15 @@ fn imgix_source_hostnames_emit_managed_edge_provenance() {
         "unsplash.imgix.net.",
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, "imgix"));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, "imgix"));
     }
 
     let layered = detect_routing_elements(&[
         "unsplash.imgix.net".into(),
         "dualstack.com.imgix.map.fastly.net".into(),
     ]);
-    assert!(has(&layered, PathElementRole::EdgeProvider, "imgix"));
-    assert!(has(&layered, PathElementRole::EdgeProvider, "fastly"));
+    assert!(has(&layered, &PathElementRole::EdgeProvider, "imgix"));
+    assert!(has(&layered, &PathElementRole::EdgeProvider, "fastly"));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn imgix_parent_deeper_and_malformed_names_are_not_edge_claims() {
         "imgix.net.example",
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "imgix"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "imgix"));
     }
 }
 
@@ -146,12 +146,12 @@ fn digitalocean_spaces_endpoints_separate_cdn_edge_from_storage_origin() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "digitalocean-spaces-cdn"
         ));
         assert!(has(
             &elements,
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "digitalocean-spaces"
         ));
     }
@@ -164,12 +164,12 @@ fn digitalocean_spaces_endpoints_separate_cdn_edge_from_storage_origin() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "digitalocean-spaces"
         ));
         assert!(!has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "digitalocean-spaces-cdn"
         ));
     }
@@ -184,24 +184,24 @@ fn digitalocean_spaces_current_regions_are_explicitly_covered() {
         let origin = detect_routing_elements(&[format!("bucket.{region}.digitaloceanspaces.com")]);
         assert!(has(
             &origin,
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "digitalocean-spaces"
         ));
         assert!(!has(
             &origin,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "digitalocean-spaces-cdn"
         ));
 
         let cdn = detect_routing_elements(&[format!("bucket.{region}.cdn.digitaloceanspaces.com")]);
         assert!(has(
             &cdn,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "digitalocean-spaces-cdn"
         ));
         assert!(has(
             &cdn,
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "digitalocean-spaces"
         ));
     }
@@ -259,7 +259,7 @@ fn aws_s3_documented_public_data_hostnames_emit_origin_provenance() {
         "china-bucket.s3.amazonaws.com.cn",
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(has(&elements, PathElementRole::OriginService, "aws-s3"));
+        assert!(has(&elements, &PathElementRole::OriginService, "aws-s3"));
         assert!(
             !elements
                 .iter()
@@ -285,7 +285,7 @@ fn aws_s3_adjacent_endpoint_families_are_not_origin_claims() {
         "mfzwi23gnjvgw.mrap.accesspoint.s3-global.amazonaws.com.cn",
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(!has(&elements, PathElementRole::OriginService, "aws-s3"));
+        assert!(!has(&elements, &PathElementRole::OriginService, "aws-s3"));
     }
 }
 
@@ -330,7 +330,7 @@ fn quic_cloud_assigned_cname_is_edge_but_dns_nameserver_is_not() {
         "c2351297.tier1.quicns.com",
     ] {
         let elements = detect_routing_elements(&[cname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, "quic-cloud"));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, "quic-cloud"));
     }
 
     for cname in [
@@ -342,7 +342,11 @@ fn quic_cloud_assigned_cname_is_edge_but_dns_nameserver_is_not() {
         "c12345.tier1.quicns.example",
     ] {
         let elements = detect_routing_elements(&[cname.into()]);
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "quic-cloud"));
+        assert!(!has(
+            &elements,
+            &PathElementRole::EdgeProvider,
+            "quic-cloud"
+        ));
     }
 }
 
@@ -355,10 +359,10 @@ fn railway_and_fly_managed_public_hostnames_emit_edge_and_platform_claims() {
         ("flyio-landing.fly.dev.", "fly-io"),
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, provider));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, provider));
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             provider
         ));
     }
@@ -393,7 +397,7 @@ fn new_cdn_aliases_emit_edge_provider_claims() {
         ("1234567890.rsc.cdn77.org", "cdn77"),
     ] {
         let elements = detect_routing_elements(&[cname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, provider));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, provider));
     }
 }
 
@@ -406,12 +410,12 @@ fn tencent_edgeone_and_alibaba_cloud_cnames_emit_edge_family_claims() {
         let elements = detect_routing_elements(&[cname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "tencent-edgeone"
         ));
         assert!(!has(
             &elements,
-            PathElementRole::TrafficManagement,
+            &PathElementRole::TrafficManagement,
             "tencent-edgeone"
         ));
     }
@@ -424,12 +428,12 @@ fn tencent_edgeone_and_alibaba_cloud_cnames_emit_edge_family_claims() {
         let elements = detect_routing_elements(&[cname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::TrafficManagement,
+            &PathElementRole::TrafficManagement,
             "tencent-edgeone"
         ));
         assert!(!has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "tencent-edgeone"
         ));
     }
@@ -440,19 +444,19 @@ fn tencent_edgeone_and_alibaba_cloud_cnames_emit_edge_family_claims() {
     ]);
     assert!(has(
         &chain,
-        PathElementRole::TrafficManagement,
+        &PathElementRole::TrafficManagement,
         "tencent-edgeone"
     ));
     assert!(has(
         &chain,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "tencent-edgeone"
     ));
 
     let alibaba = detect_routing_elements(&["cdn.example.com.w.alikunlun.com".into()]);
     assert!(has(
         &alibaba,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "alibaba-cloud-edge"
     ));
 }
@@ -467,7 +471,7 @@ fn alibaba_cloud_cnames_emit_edge_family_claims() {
         let elements = detect_routing_elements(&[cname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "alibaba-cloud-edge"
         ));
     }
@@ -504,10 +508,10 @@ fn netlify_and_vercel_ingress_names_emit_edge_and_platform_claims() {
         ("my-project.vercel.app.", "vercel"),
     ] {
         let elements = detect_routing_elements(&[hostname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, provider));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, provider));
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             provider
         ));
     }
@@ -535,14 +539,17 @@ fn vercel_nameservers_and_broad_lookalikes_do_not_become_edge_claims() {
     let legacy = detect_routing_elements(&["teacher-glances-63085.netlify.com".into()]);
     assert!(has(
         &legacy,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "netlify"
     ));
 }
 
 #[test]
 fn unrelated_cname_is_not_force_labeled() {
-    assert!(detect_routing_elements(&["edge.example.invalid".into()]).is_empty());
+    assert_eq!(
+        detect_routing_elements(&["edge.example.invalid".into()]),
+        [] as [PathElement; 0]
+    );
 }
 
 #[test]
@@ -552,7 +559,7 @@ fn additional_cdn_aliases_emit_edge_provider_claims() {
         ("resource.gcdn.co", "gcore"),
     ] {
         let elements = detect_routing_elements(&[cname.into()]);
-        assert!(has(&elements, PathElementRole::EdgeProvider, provider));
+        assert!(has(&elements, &PathElementRole::EdgeProvider, provider));
     }
 }
 
@@ -567,17 +574,17 @@ fn cloud_load_balancer_and_api_gateway_aliases_keep_specific_roles() {
 
     assert!(has(
         &elements,
-        PathElementRole::LoadBalancer,
+        &PathElementRole::LoadBalancer,
         "aws-elastic-load-balancing"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApiGateway,
+        &PathElementRole::ApiGateway,
         "aws-api-gateway"
     ));
     assert!(has(
         &elements,
-        PathElementRole::ApiGateway,
+        &PathElementRole::ApiGateway,
         "azure-api-management"
     ));
     assert!(
@@ -596,12 +603,12 @@ fn dns_traffic_steering_does_not_become_edge_termination() {
 
     assert!(has(
         &elements,
-        PathElementRole::TrafficManagement,
+        &PathElementRole::TrafficManagement,
         "azure-traffic-manager"
     ));
     assert!(has(
         &elements,
-        PathElementRole::TrafficManagement,
+        &PathElementRole::TrafficManagement,
         "aws-global-accelerator"
     ));
     assert!(
@@ -622,12 +629,12 @@ fn azure_cdn_managed_names_emit_broad_edge_family_claims() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "azure-cloud-edge"
         ));
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "azure-cdn"
         ));
     }
@@ -643,12 +650,12 @@ fn azure_cloud_edge_refines_to_front_door_when_dns_chain_exposes_both() {
 
     assert!(has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "azure-front-door"
     ));
     assert!(!has(
         &elements,
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "azure-cloud-edge"
     ));
     let front_door = elements.iter().find(|element| {
@@ -682,7 +689,7 @@ fn azure_cdn_parent_and_deeper_lookalikes_are_not_edge_claims() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "azure-cloud-edge"
         ));
     }
@@ -702,7 +709,7 @@ fn managed_application_platform_hostnames_emit_bounded_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             product
         ));
         assert!(
@@ -736,7 +743,7 @@ fn hubspot_hosted_site_names_emit_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "hubspot"
         ));
         assert!(
@@ -781,7 +788,7 @@ fn hubspot_non_hosting_and_lookalike_names_are_not_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "hubspot"
         ));
     }
@@ -796,12 +803,12 @@ fn acquia_default_environment_hostname_emits_platform_and_origin() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "acquia-cloud-platform"
         ));
         assert!(has(
             &elements,
-            PathElementRole::OriginService,
+            &PathElementRole::OriginService,
             "acquia-cloud-platform"
         ));
         assert!(
@@ -856,7 +863,7 @@ fn paas_aliases_remain_application_platform_evidence() {
     for product in ["netlify", "azure-app-service", "aws-elastic-beanstalk"] {
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             product
         ));
     }
@@ -875,7 +882,7 @@ fn azure_api_management_non_gateway_hosts_are_not_mislabeled_as_gateway() {
     ]);
     assert!(!has(
         &elements,
-        PathElementRole::ApiGateway,
+        &PathElementRole::ApiGateway,
         "azure-api-management"
     ));
 }
@@ -892,7 +899,7 @@ fn webflow_hosted_site_names_emit_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "webflow"
         ));
         assert!(
@@ -922,7 +929,7 @@ fn webflow_non_hosting_and_lookalike_names_are_not_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "webflow"
         ));
     }
@@ -944,7 +951,7 @@ fn intercom_help_center_names_emit_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "intercom"
         ));
         assert!(
@@ -966,7 +973,7 @@ fn shopify_storefront_names_emit_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "shopify"
         ));
         assert!(
@@ -996,7 +1003,7 @@ fn shopify_non_storefront_and_lookalike_names_are_not_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "shopify"
         ));
     }
@@ -1022,7 +1029,7 @@ fn intercom_non_help_center_and_lookalike_names_are_not_platform_provenance() {
         let elements = detect_routing_elements(&[hostname.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "intercom"
         ));
     }
@@ -1065,7 +1072,7 @@ fn routing_provenance_keeps_direct_host_separate_from_cname_targets() {
     );
 
     let unknown = detect_routing_with_source("customer.example.org", &[]);
-    assert!(unknown.is_empty());
+    assert_eq!(unknown, [] as [PathElement; 0]);
 }
 
 #[test]
@@ -1089,7 +1096,7 @@ fn zendesk_host_mapped_account_cname_is_platform_participation_only() {
                 target.trim_end_matches('.').to_ascii_lowercase()
             )]
         );
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "zendesk"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "zendesk"));
     }
 }
 
@@ -1105,7 +1112,7 @@ fn zendesk_direct_names_and_unrelated_dns_aliases_are_not_host_mapping_evidence(
         let elements = detect_routing_with_source(requested, &[]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "zendesk"
         ));
     }
@@ -1126,7 +1133,7 @@ fn zendesk_direct_names_and_unrelated_dns_aliases_are_not_host_mapping_evidence(
         let elements = detect_routing_with_source("support.customer.example", &[target.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "zendesk"
         ));
     }
@@ -1143,11 +1150,11 @@ fn zendesk_cname_layered_with_cloudflare_keeps_one_outer_provider() {
     );
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "zendesk"
     ));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "zendesk"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "zendesk"));
 }
 
 #[test]
@@ -1176,7 +1183,7 @@ fn freshdesk_cname_source_matches_account_and_generated_provider_names() {
                 target.trim_end_matches('.').to_ascii_lowercase()
             )]
         );
-        assert!(!has(&elements, PathElementRole::EdgeProvider, "freshdesk"));
+        assert!(!has(&elements, &PathElementRole::EdgeProvider, "freshdesk"));
     }
 }
 
@@ -1191,7 +1198,7 @@ fn freshdesk_direct_names_and_lookalike_cnames_are_not_platform_evidence() {
         let elements = detect_routing_with_source(requested, &[]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "freshdesk"
         ));
     }
@@ -1211,7 +1218,7 @@ fn freshdesk_direct_names_and_lookalike_cnames_are_not_platform_evidence() {
         let elements = detect_routing_with_source("custom.example.org", &[target.into()]);
         assert!(!has(
             &elements,
-            PathElementRole::ApplicationPlatform,
+            &PathElementRole::ApplicationPlatform,
             "freshdesk"
         ));
     }
@@ -1228,9 +1235,9 @@ fn freshdesk_cname_preserves_cloudflare_edge_as_separate_role() {
     );
     assert!(has(
         &elements,
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "freshdesk"
     ));
-    assert!(has(&elements, PathElementRole::EdgeProvider, "cloudflare"));
-    assert!(!has(&elements, PathElementRole::EdgeProvider, "freshdesk"));
+    assert!(has(&elements, &PathElementRole::EdgeProvider, "cloudflare"));
+    assert!(!has(&elements, &PathElementRole::EdgeProvider, "freshdesk"));
 }

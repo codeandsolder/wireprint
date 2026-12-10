@@ -768,7 +768,7 @@ mod tests {
         });
         let object = row.as_object().unwrap();
         assert_eq!(replay_headers(object, "outcome").unwrap().len(), 1);
-        assert!(replay_body_prefix(object, "path").unwrap().is_empty());
+        assert_eq!(replay_body_prefix(object, "path").unwrap(), &[] as &[u8]);
 
         let invalid = serde_json::json!({"headers": [], "body_prefix": 3});
         let error = replay_body_prefix(invalid.as_object().unwrap(), "path").unwrap_err();

@@ -5,12 +5,12 @@ use wireprint::h3::{
 
 fn varint(value: u64) -> Vec<u8> {
     if value < (1 << 6) {
-        vec![value as u8]
+        vec![u8::try_from(value).expect("one-byte QUIC varint")]
     } else if value < (1 << 14) {
-        let raw = (value | (0b01 << 14)) as u16;
+        let raw = u16::try_from(value | (0b01 << 14)).expect("two-byte QUIC varint");
         raw.to_be_bytes().to_vec()
     } else if value < (1 << 30) {
-        let raw = (value | (0b10 << 30)) as u32;
+        let raw = u32::try_from(value | (0b10 << 30)).expect("four-byte QUIC varint");
         raw.to_be_bytes().to_vec()
     } else {
         let raw = value | (0b11 << 62);
@@ -187,7 +187,10 @@ fn nginx_structural_family_is_implementation_only() {
             .iter()
             .any(|m| m.name == "nginx-h3-source-relationship")
     );
-    assert!(provider_signals(&observed).is_empty());
+    assert_eq!(
+        provider_signals(&observed),
+        [] as [wireprint::ProviderSignal; 0]
+    );
 }
 
 #[test]

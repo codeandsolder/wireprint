@@ -632,7 +632,7 @@ mod tests {
             let snapshot = collector.collect(address, None).await;
             assert!(snapshot.error.is_some());
             assert!(!snapshot.lookup_reused);
-            assert!(snapshot.contexts.is_empty());
+            assert_eq!(snapshot.contexts, [] as [RoutingContext; 0]);
             assert!(collector.cache.get(&address).is_none());
         }
     }

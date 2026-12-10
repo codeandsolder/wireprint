@@ -140,7 +140,7 @@ mod tests {
         let missing =
             detect_cf_ray_provenance(&[header("Origin-Cf-Ray", "a1fb2b14c9e983f6-DUB")]).unwrap();
         assert_eq!(missing.relation, CfRayRelation::MissingResponseRay);
-        assert!(missing.cf_ray.is_empty());
+        assert_eq!(missing.cf_ray, [] as [CfRayHeaderValue; 0]);
         let duplicate = detect_cf_ray_provenance(&[
             header("Origin-Cf-Ray", "a1fb2b14c9e983f6-DUB"),
             header("Origin-Cf-Ray", "a1fb2b14c9e983f6-FRA"),
