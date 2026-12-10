@@ -923,7 +923,7 @@ fn path_v7_documented_response_markers_are_role_specific() {
     ] {
         let elements = detect_path_elements(&[header(name, value)]);
         assert!(
-            has(&elements, role.clone(), product),
+            has(&elements, &role, product),
             "{name} should identify {role:?}:{product}; got {elements:?}"
         );
     }
@@ -1408,7 +1408,7 @@ fn arc_xp_support_ids_are_platform_evidence_not_cdn_identity() {
             "x-arc-pb-request-id",
             "392a0a3a-20b4-4126-9d14-efe921f5250f"
         )]),
-        PathElementRole::ApplicationPlatform,
+        &PathElementRole::ApplicationPlatform,
         "arc-xp"
     ));
     for headers in [
@@ -1582,10 +1582,7 @@ fn future_publishing_internal_headers_preserve_fastly_varnish_and_cache_layers()
         (PathElementRole::Cache, "varnish"),
         (PathElementRole::Cache, "fastly"),
     ] {
-        assert!(
-            has(&elements, role.clone(), product),
-            "missing {role:?} {product}"
-        );
+        assert!(has(&elements, &role, product), "missing {role:?} {product}");
     }
     assert!(!has(
         &elements,
@@ -2186,7 +2183,7 @@ fn variti_header_needs_vendor_specific_numeric_pair() {
     }
     assert!(!has(
         &detect_path_elements(&[header("X-Tilda-Server", "15")]),
-        PathElementRole::SecurityMiddleware,
+        &PathElementRole::SecurityMiddleware,
         "variti"
     ));
 }
@@ -2201,7 +2198,7 @@ fn arvancloud_server_product_identifies_cdn_participation() {
     for banner in ["ARVANCLOUD", "ArvanCloud/1.0", "nginx/1.25 ArvanCloud"] {
         assert!(has(
             &detect_path_elements(&[header("Server", banner)]),
-            PathElementRole::EdgeProvider,
+            &PathElementRole::EdgeProvider,
             "arvancloud"
         ));
     }
@@ -2219,7 +2216,7 @@ fn arvancloud_generic_or_comment_only_banners_do_not_match() {
         assert!(
             !has(
                 &detect_path_elements(&[header("Server", server)]),
-                PathElementRole::EdgeProvider,
+                &PathElementRole::EdgeProvider,
                 "arvancloud"
             ),
             "bad server banner: {server}"
@@ -2280,7 +2277,7 @@ fn azion_partial_debug_or_empty_headers_are_not_evidence() {
             header("x-azion-request-id", "opaque-nonhex"),
             header("x-azion-edge-location", "non-standard-site-code"),
         ]),
-        PathElementRole::EdgeProvider,
+        &PathElementRole::EdgeProvider,
         "azion"
     ));
 }
@@ -2448,7 +2445,7 @@ fn anubis_body_scan_is_bounded_and_pure_header_scanner_ignores_body() {
     );
     assert!(!has(
         &detect_path_elements_with_body(&[], body.as_bytes()),
-        PathElementRole::BotManagement,
+        &PathElementRole::BotManagement,
         "anubis"
     ));
     assert!(!has(
