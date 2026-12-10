@@ -82,7 +82,7 @@ fn replay_only_attributes_routing_context_to_its_bound_resource() -> anyhow::Res
     observation.selected_endpoint = Some("198.51.100.1".into());
     assert_eq!(
         EndpointEvidence::from(&observation).routing_context,
-        [] as [wireprint::RoutingContext; 0]
+        [] as [RoutingContext; 0]
     );
     assert_eq!(
         samples_from_observations(std::slice::from_ref(&observation)),
@@ -92,7 +92,7 @@ fn replay_only_attributes_routing_context_to_its_bound_resource() -> anyhow::Res
     observation.remote = None;
     assert_eq!(
         EndpointEvidence::from(&observation).routing_context,
-        [] as [wireprint::RoutingContext; 0]
+        [] as [RoutingContext; 0]
     );
     Ok(())
 }
