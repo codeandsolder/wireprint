@@ -80,18 +80,19 @@ fn replay_only_attributes_routing_context_to_its_bound_resource() -> anyhow::Res
     );
 
     observation.selected_endpoint = Some("198.51.100.1".into());
-    assert!(
-        EndpointEvidence::from(&observation)
-            .routing_context
-            .is_empty()
+    assert_eq!(
+        EndpointEvidence::from(&observation).routing_context,
+        [] as [RoutingContext; 0]
     );
-    assert!(samples_from_observations(std::slice::from_ref(&observation)).is_empty());
+    assert_eq!(
+        samples_from_observations(std::slice::from_ref(&observation)),
+        [] as [wireprint::RoutingAuditSample; 0]
+    );
     observation.selected_endpoint = None;
     observation.remote = None;
-    assert!(
-        EndpointEvidence::from(&observation)
-            .routing_context
-            .is_empty()
+    assert_eq!(
+        EndpointEvidence::from(&observation).routing_context,
+        [] as [RoutingContext; 0]
     );
     Ok(())
 }
@@ -202,7 +203,7 @@ fn malformed_saved_h3_wire_cannot_vote_or_partially_modify_replay() -> anyhow::R
 #[test]
 fn inconsistent_h2_ack_metadata_cannot_invent_an_ack() {
     let preface = wireprint::classify_h2_preface(true, vec![], Some(1), Some(false), false);
-    assert!(preface.control_order.is_empty());
+    assert_eq!(preface.control_order, [] as [wireprint::H2ControlFrame; 0]);
     assert!(preface.exact_match.is_none());
 }
 
@@ -210,7 +211,7 @@ fn inconsistent_h2_ack_metadata_cannot_invent_an_ack() {
 fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::Result<()> {
     let mut observation: Observation =
         serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
-    let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
+    let body = br"<script id=anubis_version></script><script id=anubis_challenge>";
     for (status, headers, opaque) in [
         (
             200,
@@ -274,7 +275,7 @@ fn opaque_and_bodyless_replay_never_promote_embedded_body_markers() -> anyhow::R
 fn decoded_browser_capture_keeps_original_wire_coding_headers() -> anyhow::Result<()> {
     let mut observation: Observation =
         serde_json::from_str(include_str!("fixtures/pinterest-snapshot-matched.json"))?;
-    let body = br#"<script id=anubis_version></script><script id=anubis_challenge>"#;
+    let body = br"<script id=anubis_version></script><script id=anubis_challenge>";
     observation.status = Some(200);
     observation.response_headers = vec![
         Header {

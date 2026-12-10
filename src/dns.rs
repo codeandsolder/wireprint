@@ -406,9 +406,8 @@ mod tests {
         );
 
         let ipv6 = RecordingResolver::new(AddressFamily::Ipv6);
-        let error = match ipv6.resolve(name).await {
-            Ok(_) => panic!("must reject an IPv4-only literal in IPv6 mode"),
-            Err(error) => error,
+        let Err(error) = ipv6.resolve(name).await else {
+            panic!("must reject an IPv4-only literal in IPv6 mode");
         };
         assert!(error.to_string().contains("no Ipv6 address"));
         assert!(ipv6.latest("127.0.0.1").is_none());
@@ -475,8 +474,7 @@ mod tests {
         RData::from(value.parse::<IpAddr>().expect("valid IP"))
     }
 
-    #[test]
-    fn independent_a_aaaa_answers_preserve_opposing_cname_lineages() {
+    fn opposing_cname_lineages() -> DnsProvenance {
         let a = test_lookup(
             "m.stripe.network.",
             AddressFamily::Ipv4,
@@ -517,7 +515,7 @@ mod tests {
             parse_dns_lookup("m.stripe.network", AddressFamily::Ipv4, &a),
             parse_dns_lookup("m.stripe.network", AddressFamily::Ipv6, &aaaa),
         ];
-        let dns = DnsProvenance {
+        DnsProvenance {
             classifier: DNS_CAPTURE_VERSION.into(),
             host: "m.stripe.network".into(),
             connection_candidates: vec!["151.101.64.176".into()],
@@ -526,7 +524,12 @@ mod tests {
             routing_answers: answers,
             routing_snapshot_unix_ms: Some(1),
             routing_snapshot_error: None,
-        };
+        }
+    }
+
+    #[test]
+    fn independent_a_aaaa_answers_preserve_opposing_cname_lineages() {
+        let dns = opposing_cname_lineages();
         assert_eq!(
             dns.routing_snapshot_binding(Some("151.101.64.176")),
             crate::model::RoutingSnapshotBinding::Matched
@@ -598,7 +601,7 @@ mod tests {
         );
         let parsed = parse_dns_lookup("site.example", AddressFamily::Ipv4, &ambiguous);
         assert_eq!(parsed.ips, ["192.0.2.10"]);
-        assert!(parsed.linked_ips.is_empty());
+        assert_eq!(parsed.linked_ips, [] as [String; 0]);
         assert_eq!(parsed.cname_links.len(), 2);
 
         let stray = test_lookup(
@@ -620,7 +623,7 @@ mod tests {
             vec![("site.example.".into(), address("192.0.2.25"))],
         );
         let parsed = parse_dns_lookup("site.example", AddressFamily::Ipv4, &flattened);
-        assert!(parsed.cname_chain.is_empty());
+        assert_eq!(parsed.cname_chain, [] as [String; 0]);
         assert_eq!(parsed.linked_ips, ["192.0.2.25"]);
     }
 

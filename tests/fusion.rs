@@ -1,8 +1,9 @@
 use wireprint::{
     AddressFamily, DnsCnameLink, DnsProvenance, DnsRouteAnswer, EndpointEvidence,
-    PATH_CLASSIFIER_VERSION, PathElement, PathElementRole, ProviderEvidenceChannel, ProviderSignal,
-    ProviderSupport, ROUTING_CLASSIFIER_VERSION, RoutingContext, RoutingSnapshotBinding,
-    TerminationState, assess_endpoint as assess_endpoint_core, detect_path_elements,
+    PATH_CLASSIFIER_VERSION, PathElement, PathElementRole, ProviderCandidate,
+    ProviderEvidenceChannel, ProviderSignal, ProviderSupport, ROUTING_CLASSIFIER_VERSION,
+    RoutingContext, RoutingSnapshotBinding, TerminationState,
+    assess_endpoint as assess_endpoint_core, detect_path_elements,
     detect_routing_elements as detect_routing_with_source,
 };
 
@@ -156,7 +157,7 @@ fn managed_platform_routing_stays_non_originating() {
         });
 
         assert_eq!(assessment.state, TerminationState::Unresolved);
-        assert!(assessment.candidates.is_empty());
+        assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
         assert!(assessment.path_elements.iter().any(|element| {
             element.role == PathElementRole::ApplicationPlatform && element.product == product
         }));
@@ -193,7 +194,7 @@ fn routing_object_storage_origins_do_not_originate_termination_candidates() {
         });
 
         assert_eq!(assessment.state, TerminationState::Unresolved);
-        assert!(assessment.candidates.is_empty());
+        assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
         assert!(assessment.path_elements.iter().any(|element| {
             element.role == PathElementRole::OriginService && element.product == product
         }));
@@ -362,7 +363,7 @@ fn tls_morphology_cannot_originate_a_provider() {
     });
 
     assert_eq!(assessment.state, TerminationState::Unresolved);
-    assert!(assessment.candidates.is_empty());
+    assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
     assert_eq!(assessment.unanchored_corroborating_signals, vec![tls]);
 }
 
@@ -392,7 +393,7 @@ fn downstream_platform_participation_does_not_become_outer_termination() {
     });
 
     assert_eq!(assessment.state, TerminationState::Unresolved);
-    assert!(assessment.candidates.is_empty());
+    assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
     assert!(assessment.path_elements.iter().any(|element| {
         element.role == PathElementRole::ApplicationPlatform && element.product == "netlify"
     }));
@@ -526,7 +527,7 @@ fn routing_context_is_preserved_but_cannot_originate_a_provider() {
     });
 
     assert_eq!(assessment.state, TerminationState::Unresolved);
-    assert!(assessment.candidates.is_empty());
+    assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
     assert_eq!(assessment.routing_context, vec![context]);
 }
 
@@ -549,7 +550,10 @@ fn routing_context_does_not_inflate_existing_provider_support() {
         assessment.candidates[0].support,
         ProviderSupport::OriginatingEvidence
     );
-    assert!(assessment.candidates[0].corroborating_channels.is_empty());
+    assert_eq!(
+        assessment.candidates[0].corroborating_channels,
+        [] as [ProviderEvidenceChannel; 0]
+    );
 }
 
 #[test]
@@ -589,7 +593,7 @@ fn webflow_routing_stays_non_originating() {
     });
 
     assert_eq!(assessment.state, TerminationState::Unresolved);
-    assert!(assessment.candidates.is_empty());
+    assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
     assert!(assessment.path_elements.iter().any(|element| {
         element.role == PathElementRole::ApplicationPlatform && element.product == "webflow"
     }));
@@ -651,7 +655,7 @@ fn shopify_routing_stays_non_originating() {
     });
 
     assert_eq!(assessment.state, TerminationState::Unresolved);
-    assert!(assessment.candidates.is_empty());
+    assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
     assert!(assessment.path_elements.iter().any(|element| {
         element.role == PathElementRole::ApplicationPlatform && element.product == "shopify"
     }));
@@ -666,7 +670,7 @@ fn intercom_help_center_routing_stays_non_originating() {
     });
 
     assert_eq!(assessment.state, TerminationState::Unresolved);
-    assert!(assessment.candidates.is_empty());
+    assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
     assert!(assessment.path_elements.iter().any(|element| {
         element.role == PathElementRole::ApplicationPlatform && element.product == "intercom"
     }));
@@ -792,7 +796,7 @@ fn routing_snapshot(addresses: &[&str], error: Option<&str>) -> DnsProvenance {
         classifier: "builtin-dns-v2".into(),
         host: "ct.pinterest.com".into(),
         connection_candidates: vec!["23.197.161.35".into()],
-        connection_resolution_unix_ms: Some(1793881734257),
+        connection_resolution_unix_ms: Some(1_793_881_734_257),
         connection_resolution_reused: false,
         routing_answers: vec![DnsRouteAnswer {
             family,
@@ -806,7 +810,7 @@ fn routing_snapshot(addresses: &[&str], error: Option<&str>) -> DnsProvenance {
             cname_links: links,
             error: error.map(str::to_owned),
         }],
-        routing_snapshot_unix_ms: Some(1793881734130),
+        routing_snapshot_unix_ms: Some(1_793_881_734_130),
         routing_snapshot_error: error.map(str::to_owned),
     }
 }
@@ -951,7 +955,7 @@ fn unknown_dns_binding_keeps_route_evidence_but_never_votes_termination() {
             ..EndpointEvidence::default()
         });
         assert_eq!(assessment.state, TerminationState::Unresolved);
-        assert!(assessment.candidates.is_empty());
+        assert_eq!(assessment.candidates, [] as [ProviderCandidate; 0]);
         assert!(assessment.path_elements.iter().any(|e| {
             e.product == "aws-cloudfront" && e.evidence == ["host:d123.cloudfront.net"]
         }));
@@ -1002,20 +1006,16 @@ fn captured_stripe_mixed_union_legacy_snapshot_cannot_vote_for_cloudfront() {
     let observation: wireprint::Observation =
         serde_json::from_str(include_str!("fixtures/stripe-mixed-union-legacy.json"))
             .expect("real legacy Stripe observation");
-    assert!(
-        observation
-            .dns
-            .as_ref()
-            .expect("DNS")
-            .routing_answers
-            .is_empty()
+    assert_eq!(
+        observation.dns.as_ref().expect("DNS").routing_answers,
+        [] as [DnsRouteAnswer; 0]
     );
     let evidence = EndpointEvidence::from(&observation);
     assert_eq!(
         evidence.routing_snapshot_binding,
         RoutingSnapshotBinding::Unverified
     );
-    assert!(evidence.routing_bound_evidence.is_empty());
+    assert_eq!(evidence.routing_bound_evidence, [] as [String; 0]);
     let assessment = assess_endpoint_core(&evidence);
     assert_eq!(assessment.state, TerminationState::SingleCandidate);
     assert_eq!(assessment.candidates.len(), 1);
@@ -1173,6 +1173,10 @@ fn replay_rejects_inconsistent_alias_ancestry_but_preserves_reachable_participat
     absent_ip.ips.clear();
     for answer in [branch, cycle, disconnected, forged, wrong_family, absent_ip] {
         let dns = azure_dns(vec![answer]);
-        assert!(dns.bound_routing_evidence(Some(peer)).is_empty(), "{dns:?}");
+        assert_eq!(
+            dns.bound_routing_evidence(Some(peer)),
+            [] as [String; 0],
+            "{dns:?}"
+        );
     }
 }

@@ -86,7 +86,11 @@ fn bundled_transport_set_is_valid() {
         serde_json::from_str(include_str!("../transports/builtins.json")).unwrap();
     set.validate().unwrap();
     assert_eq!(set.transports.len(), 12);
-    assert!(set.transports.iter().all(|profile| profile.runnable()));
+    assert!(
+        set.transports
+            .iter()
+            .all(wireprint::TransportProfile::runnable)
+    );
 }
 
 #[test]

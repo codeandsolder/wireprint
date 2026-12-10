@@ -41,6 +41,26 @@ fn has_header(request: &str, name: &str, value: &str) -> bool {
         .any(|(key, field)| key.eq_ignore_ascii_case(name) && field.trim() == value)
 }
 
+fn redirect_profile() -> RequestProfile {
+    RequestProfile {
+        name: "redirect-test".into(),
+        role: None,
+        provenance: None,
+        headers: [
+            ("Host", "profile.test"),
+            ("Authorization", "Bearer test"),
+            ("Cookie", "test=1"),
+            ("User-Agent", "redirect-test"),
+        ]
+        .into_iter()
+        .map(|(name, value)| Header {
+            name: name.into(),
+            value: value.into(),
+        })
+        .collect(),
+    }
+}
+
 async fn check_redirects(transport: &TransportProfile, limit: usize) -> Result<()> {
     let a = TcpListener::bind("127.0.0.1:0").await?;
     let b = TcpListener::bind("127.0.0.1:0").await?;
@@ -61,23 +81,7 @@ async fn check_redirects(transport: &TransportProfile, limit: usize) -> Result<(
     };
     let a_server = tokio::spawn(scripted_responses(a, a_replies));
     let b_server = tokio::spawn(scripted_responses(b, b_replies));
-    let profile = RequestProfile {
-        name: "redirect-test".into(),
-        role: None,
-        provenance: None,
-        headers: [
-            ("Host", "profile.test"),
-            ("Authorization", "Bearer test"),
-            ("Cookie", "test=1"),
-            ("User-Agent", "redirect-test"),
-        ]
-        .into_iter()
-        .map(|(name, value)| Header {
-            name: name.into(),
-            value: value.into(),
-        })
-        .collect(),
-    };
+    let profile = redirect_profile();
     let config = ProbeConfig {
         max_redirects: limit,
         ..ProbeConfig::default()

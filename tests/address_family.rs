@@ -31,15 +31,47 @@ fn strict_family_has_no_cross_family_fallback() {
     assert_eq!(AddressFamily::Ipv4.filter(addresses), [addresses[0]]);
     assert_eq!(AddressFamily::Ipv6.filter(addresses), [addresses[1]]);
     assert_eq!(AddressFamily::Auto.filter(addresses), addresses);
-    assert!(AddressFamily::Ipv4.filter([addresses[1]]).is_empty());
-    assert!(AddressFamily::Ipv6.filter([addresses[0]]).is_empty());
+    assert_eq!(
+        AddressFamily::Ipv4.filter([addresses[1]]),
+        [] as [std::net::SocketAddr; 0]
+    );
+    assert_eq!(
+        AddressFamily::Ipv6.filter([addresses[0]]),
+        [] as [std::net::SocketAddr; 0]
+    );
+}
+
+#[cfg(feature = "active-probes")]
+async fn serve_family_fixture(
+    listener: tokio::net::TcpListener,
+    seen_tx: tokio::sync::mpsc::UnboundedSender<()>,
+) -> std::io::Result<()> {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+
+    while let Ok((stream, _)) = listener.accept().await {
+        let mut stream = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if stream.read_line(&mut line).await? == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        if seen_tx.send(()).is_err() {
+            break;
+        }
+        stream
+            .get_mut()
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await?;
+    }
+    Ok::<(), std::io::Error>(())
 }
 
 #[cfg(feature = "active-probes")]
 #[tokio::test]
 async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<()> {
     use std::time::Duration;
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     use tokio::net::TcpListener;
     use wireprint::{
         BuiltinTransport, HyperRustlsProfileKind, PlatformKind, ProbeConfig, RequestProfile,
@@ -49,26 +81,7 @@ async fn actual_http_connectors_reject_wrong_family_literal() -> anyhow::Result<
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let target = format!("http://{}/", listener.local_addr()?);
     let (seen_tx, mut seen_rx) = tokio::sync::mpsc::unbounded_channel();
-    let server = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let mut stream = BufReader::new(stream);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                if stream.read_line(&mut line).await? == 0 || line == "\r\n" {
-                    break;
-                }
-            }
-            if seen_tx.send(()).is_err() {
-                break;
-            }
-            stream
-                .get_mut()
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .await?;
-        }
-        Ok::<(), std::io::Error>(())
-    });
+    let server = tokio::spawn(serve_family_fixture(listener, seen_tx));
     let request = RequestProfile {
         name: "family-test".into(),
         role: None,

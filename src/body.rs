@@ -183,13 +183,13 @@ mod tests {
         ];
         assert_eq!(semantic_body(&equivalent, body), body);
         let conflicting = [html.clone(), header("content-type", "text/plain")];
-        assert!(semantic_body(&conflicting, body).is_empty());
+        assert_eq!(semantic_body(&conflicting, body), &[] as &[u8]);
         let encoded_headers = [html.clone(), header("Content-Encoding", "identity, gzip")];
         // An archived browser can retain the original coding header after
         // decoding. Representation state is explicit, never guessed.
         assert_eq!(semantic_body(&encoded_headers, body), body);
         assert!(is_textual_response(&encoded_headers, body));
-        assert!(BodyPrefix::Opaque(body).decoded_bytes().is_empty());
+        assert_eq!(BodyPrefix::Opaque(body).decoded_bytes(), &[] as &[u8]);
         assert_eq!(BodyPrefix::Decoded(body).decoded_bytes(), body);
         let identity = [html, header("Content-Encoding", "IDENTITY")];
         assert_eq!(semantic_body(&identity, body), body);
