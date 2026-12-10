@@ -99,8 +99,13 @@ pub async fn probe_batch_hyper_rustls(
     http.enforce_http(false);
     http.set_local_address(family_bind_address(config.address_family));
     http.set_connect_timeout(Some(Duration::from_secs(8)));
+    #[expect(
+        deprecated,
+        reason = "This named Reqwest 0.12.28 measurement profile intentionally uses the ring TLS provider; substituting another provider would change its observed TLS behavior."
+    )]
+    let provider = rustls::crypto::ring::default_provider();
     let https = HttpsConnectorBuilder::new()
-        .with_provider_and_webpki_roots(Arc::new(rustls::crypto::ring::default_provider()))?
+        .with_provider_and_webpki_roots(Arc::new(provider))?
         .https_or_http()
         .enable_http1()
         .enable_http2()
