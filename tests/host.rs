@@ -295,8 +295,8 @@ fn no_provider_candidates_is_unresolved() {
     let host = aggregate_host("example.test", &rows, HostAggregationConfig::default());
     assert_eq!(host.current_basis, HostFreshnessBasis::NoProviderEvidence);
     assert_eq!(host.state, HostProviderState::Unresolved);
-    assert!(host.current_provider_set.is_empty());
-    assert!(host.historical_provider_set.is_empty());
+    assert_eq!(host.current_provider_set, [] as [String; 0]);
+    assert_eq!(host.historical_provider_set, [] as [String; 0]);
 }
 
 #[test]
@@ -332,10 +332,16 @@ fn tls_only_signal_cannot_originate_hostname_membership() {
     let rows = vec![tls_only_assessment(Some(10 * HOUR), "cloudflare")];
     let host = aggregate_host("example.test", &rows, HostAggregationConfig::default());
     assert_eq!(host.state, HostProviderState::Unresolved);
-    assert!(host.current_provider_set.is_empty());
-    assert!(host.historical_provider_set.is_empty());
-    assert!(host.current_support_groups.is_empty());
-    assert!(host.historical_support_groups.is_empty());
+    assert_eq!(host.current_provider_set, [] as [String; 0]);
+    assert_eq!(host.historical_provider_set, [] as [String; 0]);
+    assert_eq!(
+        host.current_support_groups,
+        [] as [wireprint::HostSupportGroup; 0]
+    );
+    assert_eq!(
+        host.historical_support_groups,
+        [] as [wireprint::HostSupportGroup; 0]
+    );
 }
 
 #[test]
@@ -387,7 +393,10 @@ fn stale_tls_observation_is_historical_corroboration_only() {
         membership.support,
         HostProviderSupport::WithHistoricalCrossChannelCorroboration
     );
-    assert!(membership.current_corroborating_channels.is_empty());
+    assert_eq!(
+        membership.current_corroborating_channels,
+        [] as [ProviderEvidenceChannel; 0]
+    );
     assert_eq!(
         membership.historical_corroborating_channels,
         vec![ProviderEvidenceChannel::TlsMorphology]
