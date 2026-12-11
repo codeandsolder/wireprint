@@ -40,7 +40,7 @@ jobs:
           | ($tls | length == 3)
             and ($tls | map(.name) | unique | length == 3)
             and ($tls | map(.source) | unique | length == 1)
-            and all($tls[]; .source | startswith("git+https://github.com/codeandsolder/btls-fast.git?rev="))
+            and all($tls[]; .source | test("^git[+]https://github[.]com/codeandsolder/btls-fast[.]git[?]branch=main#[0-9a-f]{40}$"))
             and ([.packages[] | select(.name == "quiche") | .dependencies[]
                   | select(.name == "btls" and .kind == null) | .source] ==
                  [$tls[0].source | split("#")[0]])

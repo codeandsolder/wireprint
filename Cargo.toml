@@ -30,12 +30,12 @@ hyper-util = { version = "=0.1.21", features = ["client", "client-legacy", "http
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 tokio-util = { version = "0.7", features = ["io"], optional = true }
 tower-service = { version = "0.3", optional = true }
-btls = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "a7cb6e41dffac109793446db070bac124c391956" }
-btls-sys = { git = "https://github.com/codeandsolder/btls-fast.git", rev = "a7cb6e41dffac109793446db070bac124c391956" }
+btls = { git = "https://github.com/codeandsolder/btls-fast.git", branch = "main" }
+btls-sys = { git = "https://github.com/codeandsolder/btls-fast.git", branch = "main" }
 foreign-types = "0.5"
 # Use quiche's native TLS FFI, backed by the same unprefixed BoringSSL as Wreq.
 # The raw wire API avoids an observer-specific SSL callback.
-quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", rev = "fde3a218eb8850793a79e53a7e3e239fb9d7fa1e", default-features = false, optional = true }
+quiche = { git = "https://github.com/codeandsolder/quiche-fast.git", branch = "master", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive"] }
 futures-util = { version = "0.3", optional = true }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["system-config", "tokio"], optional = true }
@@ -48,7 +48,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1.52", features = ["io-util", "macros", "net", "rt-multi-thread", "time"], optional = true }
 url = "2.5"
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "7819f86be9e005882a7469fac21414fddda2efc1" }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", branch = "main" }
 wireprint-transport = { path = "crates/wireprint-transport", version = "0.1.0" }
 
 [dev-dependencies]
@@ -56,7 +56,7 @@ pretty_assertions = "1"
 
 [patch.crates-io]
 compression-codecs = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/compression-backend" }
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "7819f86be9e005882a7469fac21414fddda2efc1" }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", branch = "main" }
 
 zlib-rs = { git = "https://github.com/codeandsolder/zlib-rs-fast.git", rev = "1ec3a5612ee28803a7756fa52bd013389507a2db" }
 [lints]
