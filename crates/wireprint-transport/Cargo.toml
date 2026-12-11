@@ -17,8 +17,8 @@ tokio = { version = "1", features = ["time"], optional = true }
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
-wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "88a08085b8998f668bbe262f26db6b8ecdb9488a" }
-wreq-util = { git = "https://github.com/codeandsolder/wreq-util-exp.git", rev = "14e13ccc8e4f90e89c64c97cd769c207ef412a57", features = ["tokio-rt", "emulation-serde"] }
+wreq = { git = "https://github.com/codeandsolder/wreq-exp.git", rev = "7819f86be9e005882a7469fac21414fddda2efc1" }
+wreq-util = { git = "https://github.com/codeandsolder/wreq-util-exp.git", rev = "c5e576c68b5e51fafc7f83c44829f30088a22897", features = ["tokio-rt", "emulation-serde"] }
 
 [lints]
 workspace = true
