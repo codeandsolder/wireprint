@@ -41,3 +41,5 @@ The default tool is for ordinary unauthenticated requests and passive/benign dif
 
 
 When an observation carries measured H2, H3 or TLS morphology, endpoint fusion derives transport-provider signals from the current classifier and the measured shape, not from saved matches or cached provider labels. Explicit normalized provider evidence without a corresponding measured shape remains valid input. Passive reclassification refreshes the serialized transport classifiers as well; malformed saved H3 parameter records fail reclassification before any observation fields are changed and cannot originate a provider signal in endpoint fusion.
+
+ASN routing-context audit v3 counts distinct canonical hostnames (case, terminal root dot, IDNA spelling and literal IP notation). It reports submitted sample_count and accepted_sample_count separately. Rows without any valid nonzero ASN context, with invalid host/endpoint identity, or only unrelated/malformed prefixes cannot contribute to host/provider totals. Repeated context rows retain their distinct valid prefixes and names without increasing host counts. ASN context is still excluded from provider inference.

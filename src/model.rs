@@ -184,17 +184,32 @@ pub struct RoutingContext {
     pub evidence: Vec<String>,
 }
 
+#[derive(Debug)]
+pub(crate) struct InvalidRoutingPrefix;
+
 impl RoutingContext {
-    pub(crate) fn canonicalized_for(&self, address: Option<IpAddr>) -> Option<Self> {
-        let prefix = if let Some(prefix) = self.prefix.as_deref() {
-            let net = prefix.parse::<IpNet>().ok()?.trunc();
-            if address.is_some_and(|address| !net.contains(&address)) {
-                return None;
-            }
-            Some(net.to_string())
-        } else {
-            None
+    pub(crate) fn validated_prefix(
+        &self,
+        address: Option<IpAddr>,
+    ) -> Result<Option<IpNet>, InvalidRoutingPrefix> {
+        let Some(prefix) = self.prefix.as_deref() else {
+            return Ok(None);
         };
+        let net = prefix
+            .parse::<IpNet>()
+            .map_err(|_| InvalidRoutingPrefix)?
+            .trunc();
+        if address.is_some_and(|address| !net.contains(&address)) {
+            return Err(InvalidRoutingPrefix);
+        }
+        Ok(Some(net))
+    }
+
+    pub(crate) fn canonicalized_for(&self, address: Option<IpAddr>) -> Option<Self> {
+        let prefix = self
+            .validated_prefix(address)
+            .ok()?
+            .map(|net| net.to_string());
         Some(Self {
             prefix,
             asn: self.asn,
